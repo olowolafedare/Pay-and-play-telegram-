@@ -3,7 +3,7 @@
 Separate pre-launch game for tapping, rewards points, daily claims, rewarded ads and leaderboard. It is not the Pay and Play financial wallet.
 
 ## Stack
-Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon PostgreSQL, Vercel, Monetag rewarded ads.
+Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon PostgreSQL, Cloudflare Workers (OpenNext adapter), Monetag rewarded ads.
 
 ## Game rules
 - **Watch → tap → earn.** Gome coin is only earned by spending energy: **100 energy = 1 Gome**.
@@ -37,7 +37,7 @@ Each batch has a unique id, so a retry after a dropped connection is never count
 ## Environment
 See `.env.example`.
 - `DATABASE_URL`: Neon connection string (dedicated Telegram branch).
-- `TELEGRAM_BOT_TOKEN`: from @BotFather. Add privately in Vercel. Never commit it.
+- `TELEGRAM_BOT_TOKEN`: from @BotFather. Add as a Secret in Cloudflare. Never commit it.
 - `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME`: bot username without @.
 - `MONETAG_POSTBACK_SECRET`: shared secret for the Monetag postback URL.
 - `REWARDED_AD_WEBHOOK_SECRET`: optional, for a non-Monetag ad provider.
@@ -49,14 +49,18 @@ See `.env.example`.
    instead. Existing player data is kept.) Before the public launch, run `db/reset_for_launch.sql`
    to set every player back to 0 Gome / Level 1 / full energy.
 2. **Bot:** in Telegram, message @BotFather → `/newbot` → copy the token and username.
-3. **Deploy:** push this repo to GitHub, import it in Vercel, add the env variables, deploy.
-   Check `https://<your-app>.vercel.app/api/health` returns `{"status":"ok"}`.
+3. **Deploy:** push this repo to GitHub. In Cloudflare → Workers & Pages → Create → Import a repository,
+   pick the repo and name the Worker `pay-and-play-telegram` (must match `wrangler.jsonc`).
+   Build command: `npx opennextjs-cloudflare build` · Deploy command: `npx opennextjs-cloudflare deploy`.
+   Add `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` as a **build** variable, and the other variables as runtime
+   **Secrets** (Worker → Settings → Variables and Secrets).
+   Check `https://pay-and-play-telegram.<your-subdomain>.workers.dev/api/health` returns `{"status":"ok"}`.
 4. **Mini App:** in @BotFather → `/mybots` → your bot → Bot Settings → Configure Mini App →
-   enable it and set the URL to `https://<your-app>.vercel.app`. Optionally set it as the menu button.
+   enable it and set the URL to `https://pay-and-play-telegram.<your-subdomain>.workers.dev`. Optionally set it as the menu button.
 5. **Monetag:** in the Monetag dashboard for zone `12342383` (replace with your own zone in
    `app/layout.tsx`, `app/telegram-app.tsx` and `app/api/monetag/postback/route.ts` if different),
    set the postback URL to:
-   `https://<your-app>.vercel.app/api/monetag/postback?secret=<MONETAG_POSTBACK_SECRET>&zone_id={zone_id}&event_type={event_type}&reward_event_type={reward_event_type}&ymid={ymid}&estimated_price={estimated_price}`
+   `https://pay-and-play-telegram.<your-subdomain>.workers.dev/api/monetag/postback?secret=<MONETAG_POSTBACK_SECRET>&zone_id={zone_id}&event_type={event_type}&reward_event_type={reward_event_type}&ymid={ymid}&estimated_price={estimated_price}`
    (use the exact macro names Monetag shows in its postback settings).
 6. Open the bot in Telegram and tap **Open** / the menu button to play.
 
@@ -65,6 +69,7 @@ Referral links look like `https://t.me/<bot>?startapp=ref_<telegramId>`.
 ## Run locally
 `cp .env.example .env.local`, fill it in, then `npm install && npm run dev`.
 The game only signs in inside Telegram (it needs signed `initData`), so test the real flow through
-the bot, using a tunnel such as ngrok or a Vercel preview URL.
+the bot, using a tunnel such as ngrok or a Cloudflare preview URL.
+`npm run preview` runs the app locally in the real Workers runtime.
 
 The server validates Telegram's HMAC-signed initData. It does not trust initDataUnsafe. Gome balances are in-app records only; this app has no deposits, withdrawals or crypto wallet. Launching Gome as a token with a real price will need published rules and a legal review of the countries it is offered in.

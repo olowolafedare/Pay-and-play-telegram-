@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { ClientBase } from "pg";
 import { levelInfo } from "@/lib/game";
 
 /**
@@ -7,7 +7,7 @@ import { levelInfo } from "@/lib/game";
  * Must run inside a transaction.
  */
 export async function creditAdView(
-  c: PoolClient,
+  c: ClientBase,
   userId: number | string,
   providerEventId: string,
   details: { estimatedPrice?: number | null; metadata?: Record<string, unknown> } = {}

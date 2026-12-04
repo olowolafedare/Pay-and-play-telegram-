@@ -10,7 +10,7 @@ export const runtime = "nodejs";
  *   /api/monetag/postback?secret=...&zone_id={zone_id}&event_type={event_type}
  *     &reward_event_type={reward_event_type}&ymid={ymid}&estimated_price={estimated_price}
  * A paid ("valued") impression refills the player's energy and counts toward their level.
- * Every call is logged (without the secret) so it can be checked in Vercel > Logs.
+ * Every call is logged (without the secret) so it can be checked in Cloudflare > Workers > pay-and-play-telegram > Logs.
  */
 type Result = { status: number; body: Record<string, unknown>; outcome: string };
 

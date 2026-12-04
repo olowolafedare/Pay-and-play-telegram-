@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Must match the Worker name you pick in the Cloudflare dashboard.
+  "name": "pay-and-play-telegram",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "pay-and-play-telegram"
+    }
+  ],
+  // Keep the variables and secrets you add in the Cloudflare dashboard when a new version deploys.
+  "keep_vars": true,
+  "observability": {
+    "enabled": true
+  }
+
+  // OPTIONAL (faster database): create a Hyperdrive config for your Neon database with
+  //   npx wrangler hyperdrive create pay-and-play-db --connection-string="<your Neon URL>"
+  // then put a comma after the "observability" block above and uncomment this, using the id it prints:
+  // "hyperdrive": [
+  //   { "binding": "HYPERDRIVE", "id": "<paste-id-here>" }
+  // ]
+}
