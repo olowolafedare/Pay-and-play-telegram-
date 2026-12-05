@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
+import { ENERGY_REFILL_SECONDS, secondsUntilFull } from "@/lib/game";
 
 declare global {
   interface Window {
@@ -34,6 +35,7 @@ type Player = {
   friendsInvited: number;
   referralCode: string;
 };
+type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string };
 type Leader = { rank: number; name: string; gomeCents: number };
 type Float = { id: number; x: number; y: number; label: string };
 type Batch = { taps: number; used: number; batchId: string };
@@ -44,6 +46,13 @@ class ApiError extends Error {
 
 const FLUSH_INTERVAL_MS = 1000;
 const MAX_BATCH = 300;
+/** "5h 12m", "12m", or "<1m". */
+const formatDuration = (sec: number) => {
+  const m = Math.ceil(sec / 60);
+  if (m < 1) return "<1m";
+  const h = Math.floor(m / 60);
+  return h > 0 ? h + "h " + (m % 60) + "m" : m + "m";
+};
 const formatGome = (cents: number) => (cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function TelegramApp() {
@@ -55,6 +64,9 @@ export default function TelegramApp() {
   const [energy, setEnergy] = useState(0);
   const [unsentCents, setUnsentCents] = useState(0); // Gome shown on screen but not yet confirmed by the server
   const [floats, setFloats] = useState<Float[]>([]);
+  const [showRefs, setShowRefs] = useState(false);
+  const [refs, setRefs] = useState<{ total: number; bonusCents: number; referrals: Referral[] } | null>(null);
+  const [refsLoading, setRefsLoading] = useState(false);
 
   // Refs hold the live tap state so rapid taps never wait on React re-renders or the network.
   const energyRef = useRef(0);
@@ -66,12 +78,17 @@ export default function TelegramApp() {
   const floatId = useRef(0);
   const coinRef = useRef<HTMLButtonElement>(null);
   const lastEmptyWarn = useRef(0);
+  // Slow self-refill shown on screen between server updates (the server still decides the real amount).
+  const regenAccRef = useRef(0);
+  const regenTickRef = useRef(Date.now());
 
   useEffect(() => { playerRef.current = player; }, [player]);
 
   const unconfirmedUsed = () => pendingUsedRef.current + (inflightRef.current?.used ?? 0);
   const syncUnsent = () => setUnsentCents(unconfirmedUsed());
   const setEnergyBoth = (v: number) => { energyRef.current = v; setEnergy(v); };
+  /** Energy just confirmed by the server: restart the on-screen refill counter from here. */
+  const setServerEnergy = (v: number) => { regenAccRef.current = 0; regenTickRef.current = Date.now(); setEnergyBoth(v); };
 
   const api = useCallback(async (path: string, method: "GET" | "POST" = "GET", body?: unknown, keepalive = false) => {
     const r = await fetch(path, {
@@ -91,7 +108,7 @@ export default function TelegramApp() {
       const before = playerRef.current;
       const p: Player = await api("/api/telegram/auth", "POST");
       setPlayer(p);
-      setEnergyBoth(Math.max(0, p.energy - unconfirmedUsed()));
+      setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
       const l = await api("/api/leaderboard");
       setLeaders(l.leaderboard);
       if (before && p.level > before.level) {
@@ -100,7 +117,7 @@ export default function TelegramApp() {
       } else if (afterAd && before && p.lastAdAt !== before.lastAdAt) {
         setMessage("Energy refilled! Tap the coin to collect your Gome.");
       } else if (!afterAd) {
-        setMessage(p.energy > 0 ? "Tap the Gome coin to turn your energy into Gome." : "Out of energy. Watch an ad to refill.");
+        setMessage(p.energy > 0 ? "Tap the Gome coin to turn your energy into Gome." : "Out of energy. It refills by itself, or watch an ad to refill now.");
       }
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Unable to connect.");
@@ -124,7 +141,7 @@ export default function TelegramApp() {
       const d = await api("/api/game/tap", "POST", { taps: batch.taps, batchId: batch.batchId }, keepalive);
       inflightRef.current = null;
       setPlayer(p => (p ? { ...p, gomeCents: d.gomeCents, maxEnergy: d.maxEnergy ?? p.maxEnergy, tapPower: d.tapPower ?? p.tapPower } : p));
-      setEnergyBoth(Math.max(0, Number(d.energy) - pendingUsedRef.current));
+      setServerEnergy(Math.max(0, Number(d.energy) - pendingUsedRef.current));
       if (!d.duplicate && d.energyUsed < batch.used) setMessage("Some taps weren't counted. Slow down a little.");
     } catch (e) {
       if (e instanceof ApiError) {
@@ -162,6 +179,24 @@ export default function TelegramApp() {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onPageHide); };
   }, [flush]);
 
+  // Energy refills by itself: an empty bar is full again after 6 hours.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = Date.now();
+      const dt = (now - regenTickRef.current) / 1000;
+      regenTickRef.current = now;
+      const p = playerRef.current;
+      if (!p || energyRef.current >= p.maxEnergy) { regenAccRef.current = 0; return; }
+      regenAccRef.current += dt * (p.maxEnergy / ENERGY_REFILL_SECONDS);
+      const whole = Math.floor(regenAccRef.current);
+      if (whole > 0) {
+        regenAccRef.current -= whole;
+        setEnergyBoth(Math.min(p.maxEnergy, energyRef.current + whole));
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
   function registerTap(clientX?: number, clientY?: number) {
     const p = playerRef.current;
     if (!p) return;
@@ -169,7 +204,9 @@ export default function TelegramApp() {
       const now = Date.now();
       if (now - lastEmptyWarn.current > 1500) {
         lastEmptyWarn.current = now;
-        setMessage(p.dailyClaimed ? "Out of energy. Watch an ad to refill your energy." : "Out of energy. Claim your daily full energy, then watch ads to refill.");
+        setMessage(p.dailyClaimed
+          ? "Out of energy. It refills by itself (full in " + formatDuration(secondsUntilFull(energyRef.current, p.maxEnergy)) + "), or watch an ad to refill now."
+          : "Out of energy. Claim your daily full energy, or wait: it refills by itself.");
         window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("warning");
       }
       return;
@@ -208,7 +245,7 @@ export default function TelegramApp() {
         if (p.lastAdAt !== null && p.lastAdAt !== lastAdBefore) {
           const leveledUp = playerRef.current ? p.level > playerRef.current.level : false;
           setPlayer(p);
-          setEnergyBoth(Math.max(0, p.energy - unconfirmedUsed()));
+          setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
           setMessage(leveledUp
             ? "🎉 Level up! You're now Level " + p.level + ": " + p.tapPower + " energy per tap, " + p.maxEnergy.toLocaleString() + " max energy."
             : "⚡ Energy refilled! Tap the coin to collect your Gome.");
@@ -253,12 +290,26 @@ export default function TelegramApp() {
       await flush();
       const d = await api("/api/game/daily", "POST");
       setPlayer(p => (p ? { ...p, dailyClaimed: true, maxEnergy: d.maxEnergy } : p));
-      setEnergyBoth(Math.max(0, d.energy - unconfirmedUsed()));
+      setServerEnergy(Math.max(0, d.energy - unconfirmedUsed()));
       setMessage("Daily energy claimed: full " + Number(d.energy).toLocaleString() + " energy. Ads are now unlocked.");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Claim failed.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function toggleReferrals() {
+    const open = !showRefs;
+    setShowRefs(open);
+    if (!open || refsLoading) return;
+    setRefsLoading(true);
+    try {
+      setRefs(await api("/api/game/referrals"));
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Could not load your referrals.");
+    } finally {
+      setRefsLoading(false);
     }
   }
 
@@ -282,6 +333,7 @@ export default function TelegramApp() {
   const energyPct = player ? Math.min(100, Math.round((energy / maxEnergy) * 100)) : 0;
   const empty = !!player && energy < 1;
   const atMax = !!player && player.atMaxLevel;
+  const refillIn = player ? secondsUntilFull(energy, maxEnergy) : 0;
 
   return (
     <main className="game-shell">
@@ -317,7 +369,7 @@ export default function TelegramApp() {
         <div className="energy-card" aria-label={"Energy " + energy + " of " + maxEnergy}>
           <div className="energy-heading"><span>⚡ ENERGY</span><b>{player ? energy.toLocaleString() : "—"} <small>/ {maxEnergy.toLocaleString()}</small></b></div>
           <div className="energy-track"><div className="energy-fill" style={{ width: energyPct + "%" }} /></div>
-          <div className="energy-footer">{player ? (energy >= maxEnergy ? "FULL" : "WATCH AN AD TO REFILL") : ""}</div>
+          <div className="energy-footer">{player ? (energy >= maxEnergy ? "FULL" : "REFILLING · FULL IN " + formatDuration(refillIn).toUpperCase() + " · OR WATCH AN AD") : ""}</div>
         </div>
 
         <div className="upgrade-card">
@@ -335,12 +387,33 @@ export default function TelegramApp() {
           <button onClick={daily} disabled={!player || busy || player.dailyClaimed}>🎁 {player?.dailyClaimed ? "Daily claimed" : "Daily full energy"}</button>
           <button onClick={invite} disabled={!player}>↗ Invite · +10 Gome</button>
         </div>
-        {player && player.friendsInvited > 0 ? <p className="invite-note">{player.friendsInvited} friend{player.friendsInvited === 1 ? "" : "s"} invited</p> : null}
+        {player ? (
+          <button className="refs-toggle" onClick={toggleReferrals} aria-expanded={showRefs}>
+            {(() => { const n = refs?.total ?? player.friendsInvited; return "👥 " + n + " friend" + (n === 1 ? "" : "s") + " invited · " + (showRefs ? "Hide list ▲" : "See list ▼"); })()}
+          </button>
+        ) : null}
+        {showRefs ? (
+          <div className="refs-card">
+            {refsLoading && !refs ? <p className="refs-empty">Loading…</p>
+              : !refs || refs.referrals.length === 0 ? <p className="refs-empty">No referrals yet. Tap Invite to share your link: you get +10 Gome for each new friend.</p>
+              : <>
+                  <p className="refs-summary">{refs.total} friend{refs.total === 1 ? "" : "s"} joined · {formatGome(refs.bonusCents)} Gome earned</p>
+                  {refs.referrals.map((r, i) => (
+                    <div className="refs-row" key={i}>
+                      <span>{r.name}{r.username ? <small> @{r.username}</small> : null}</span>
+                      <small>{new Date(r.joinedAt).toLocaleDateString()}</small>
+                      <b>{r.bonusCents > 0 ? "+" + formatGome(r.bonusCents) : ""}</b>
+                    </div>
+                  ))}
+                  {refs.total > refs.referrals.length ? <p className="refs-empty">Showing your newest {refs.referrals.length}.</p> : null}
+                </>}
+          </div>
+        ) : null}
       </section>
 
       <section className="leader-card">
         <div className="leader-heading"><div><span className="eyebrow">COMMUNITY</span><h2>Leaderboard</h2></div><span className="tag">TOP 20</span></div>
-        {leaders.length ? leaders.slice(0, 10).map(x => <div className="leader-row" key={x.rank}><span className="rank">{x.rank}</span><span>{x.name}</span><b>{formatGome(x.gomeCents)} GOME</b></div>) : <p className="leader-empty">Leaderboard appears when players join.</p>}
+        {leaders.length ? leaders.slice(0, 20).map(x => <div className="leader-row" key={x.rank}><span className="rank">{x.rank}</span><span>{x.name}</span><b>{formatGome(x.gomeCents)} GOME</b></div>) : <p className="leader-empty">Leaderboard appears when players join.</p>}
       </section>
       <footer><span>© {new Date().getFullYear()} Gome</span><span>PLAY FAIR. HAVE FUN.</span></footer>
     </main>

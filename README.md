@@ -7,9 +7,12 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
 
 ## Game rules
 - **Watch → tap → earn.** Gome coin is only earned by spending energy: **100 energy = 1 Gome**.
-- **Energy never refills by itself.** It is refilled to the level's max by **a confirmed Monetag ad**
-  or by the **daily reward** (once per day; claiming it also unlocks ads for the day).
-  New players start with a full 1,000.
+- **Energy refills three ways:**
+  1. **By itself, slowly:** an empty bar is full again after **6 hours** at every level
+     (Level 1: about 167 energy an hour; Level 10: 500 an hour). The app shows "Full in 3h 20m".
+  2. **A confirmed Monetag ad:** instantly full.
+  3. **The daily reward:** instantly full, once per day (claiming it also unlocks ads for the day).
+  New players start with a full 1,000. The 6 hours is `ENERGY_REFILL_HOURS` in `lib/game.ts`.
 - **Each tap spends energy equal to the tap power** (= level). Higher levels collect a bar faster,
   and their bigger bar is worth more Gome per ad.
 - **Levels come from total confirmed ads watched:**
@@ -21,12 +24,23 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
 | Tap power | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 | Gome per full bar | 10 | 10 | 12 | 14 | 16 | 18 | 21 | 24 | 27 | 30 |
 
+- **Players see their own referrals:** tap "My referrals" under the Invite button for the list of friends who joined.
 - **Referral:** +10 Gome to the inviter when a brand-new player first opens the game through their link
   (no self-invites; each player can only be referred once).
 - Rules live in `lib/game.ts` (level table, conversion, referral bonus).
 - Balances are stored in hundredths of a Gome in `rewards_wallets.points` (1234 = 12.34 Gome).
 - Every confirmed ad is stored in `rewarded_ad_events` with Monetag's `estimated_price`, so total ad revenue
   can be added up, e.g. `SELECT SUM(estimated_price), COUNT(*) FROM rewarded_ad_events;`
+
+## Admin views (Neon)
+Three read-only views show player data in the Neon console (Tables, or SQL Editor):
+- `admin_player_overview`: every player with Gome coin, level, ads watched, country, who invited them, how many they invited, joined / last seen.
+- `admin_referrals`: every referral: inviter, friend, both countries, bonus, date.
+- `admin_country_stats`: players per country (most first), % share, new and active in the last 7 days, total Gome.
+
+Country comes from Cloudflare's IP lookup when the player opens the game (Telegram doesn't share it).
+Players on a VPN show the VPN's country. `country_code` keeps the first country seen; `last_country_code` the latest.
+Players who joined before this update get a country the next time they open the game.
 
 ## How tapping works
 Taps count instantly on the phone (floating +Gome and haptic buzz) and are sent to the server in batches
@@ -46,7 +60,7 @@ See `.env.example`.
 ## Go-live steps
 1. **Database:** create a Neon project, open its SQL editor and run `db/schema.sql`.
    (If the tables already exist from an older version, run the files in `db/migrations/` in order
-   instead. Existing player data is kept.) Before the public launch, run `db/reset_for_launch.sql`
+   instead. Existing player data is kept.) For a fresh database also run `db/admin_views.sql`. Before the public launch, run `db/reset_for_launch.sql`
    to set every player back to 0 Gome / Level 1 / full energy.
 2. **Bot:** in Telegram, message @BotFather → `/newbot` → copy the token and username.
 3. **Deploy:** push this repo to GitHub. In Cloudflare → Workers & Pages → Create → Import a repository,

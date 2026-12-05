@@ -28,7 +28,7 @@ export async function creditAdView(
   }
 
   await c.query(
-    "UPDATE rewards_wallets SET ads_watched = $1, energy = $2, updated_at = NOW() WHERE user_id = $3",
+    "UPDATE rewards_wallets SET ads_watched = $1, energy = $2, energy_updated_at = NOW(), updated_at = NOW() WHERE user_id = $3",
     [after.adsWatched, after.maxEnergy, userId]
   );
   return { duplicate: false, level: after.level, energy: after.maxEnergy, adsWatched: after.adsWatched };

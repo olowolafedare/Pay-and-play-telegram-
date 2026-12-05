@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInitData, verifyTelegramInitData } from "@/lib/telegram";
-import { applyTaps, levelInfo, tapConfig } from "@/lib/game";
+import { applyTaps, ENERGY_CLOCK_SQL, levelInfo, regenEnergy, secondsUntilFull, tapConfig } from "@/lib/game";
 
 export const runtime = "nodejs";
 
 /**
  * Batched taps.
  * Body: { taps: number, batchId: string }  (batchId = client UUID; retries reuse it so a batch is never credited twice)
- * Each tap spends `tapPower` energy; energy spent becomes Gome (100 energy = 1 Gome). Energy never refills by itself.
+ * Each tap spends `tapPower` energy; energy spent becomes Gome (100 energy = 1 Gome). Energy also refills slowly by itself (empty to full in 6 hours).
  */
 export async function POST(req: Request) {
   try {
@@ -25,7 +25,8 @@ export async function POST(req: Request) {
       await c.query("BEGIN");
       const w = await c.query(
         `SELECT w.user_id, w.points, w.ads_watched, w.energy,
-                EXTRACT(EPOCH FROM (NOW() - COALESCE(w.last_tap_at, NOW() - INTERVAL '1 hour')))::float8 AS since_last
+                EXTRACT(EPOCH FROM (NOW() - COALESCE(w.last_tap_at, NOW() - INTERVAL '1 hour')))::float8 AS since_last,
+                EXTRACT(EPOCH FROM (NOW() - w.energy_updated_at))::float8 AS since_energy
            FROM rewards_wallets w JOIN app_users u ON u.id = w.user_id
           WHERE u.telegram_id = $1 FOR UPDATE OF w`,
         [user.id]
@@ -34,13 +35,15 @@ export async function POST(req: Request) {
       const row = w.rows[0];
       const userId = row.user_id;
       const info = levelInfo(Number(row.ads_watched));
-      const energy = Math.max(0, Math.min(info.maxEnergy, Number(row.energy)));
+      // Stored energy plus whatever has slowly refilled since it was last saved.
+      const regen = regenEnergy(Number(row.energy), info.maxEnergy, Number(row.since_energy));
+      const energy = regen.energy;
 
       // Same batch retried after a network error: don't credit again, just return current state.
       const dup = await c.query("SELECT 1 FROM rewards_transactions WHERE idempotency_key = $1", [idempotencyKey]);
       if (dup.rowCount) {
         await c.query("ROLLBACK");
-        return NextResponse.json({ gomeCents: Number(row.points), energy, maxEnergy: info.maxEnergy, tapPower: info.tapPower, tapsUsed: 0, energyUsed: 0, duplicate: true });
+        return NextResponse.json({ gomeCents: Number(row.points), energy, maxEnergy: info.maxEnergy, tapPower: info.tapPower, refillSeconds: secondsUntilFull(energy, info.maxEnergy), tapsUsed: 0, energyUsed: 0, duplicate: true });
       }
 
       const result = applyTaps(requested, energy, info.tapPower, Number(row.since_last), tapConfig());
@@ -50,9 +53,10 @@ export async function POST(req: Request) {
         await c.query(
           `UPDATE rewards_wallets
               SET points = points + $1, lifetime_earned = lifetime_earned + $1, energy = $2,
-                  last_tap_at = NOW(), updated_at = NOW()
+                  energy_updated_at = ${ENERGY_CLOCK_SQL("$4")}, last_tap_at = NOW(), updated_at = NOW()
             WHERE user_id = $3`,
-          [result.gomeCentsEarned, newEnergy, userId]
+          // Full bar: the refill clock restarts now. Otherwise keep the part-point already refilled.
+          [result.gomeCentsEarned, newEnergy, userId, regen.resetToNow ? null : regen.advanceSeconds]
         );
         await c.query("INSERT INTO tap_sessions(user_id, tap_count, points_awarded) VALUES($1, $2, $3)", [userId, result.tapsUsed, result.gomeCentsEarned]);
         await c.query(
@@ -67,6 +71,7 @@ export async function POST(req: Request) {
         energy: newEnergy,
         maxEnergy: info.maxEnergy,
         tapPower: info.tapPower,
+        refillSeconds: secondsUntilFull(newEnergy, info.maxEnergy),
         tapsUsed: result.tapsUsed,
         energyUsed: result.energyUsed,
       });

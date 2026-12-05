@@ -28,9 +28,9 @@ export async function POST(req: Request) {
         await c.query("ROLLBACK");
         return NextResponse.json({ error: "Today's daily refill has already been claimed." }, { status: 409 });
       }
-      await c.query("UPDATE rewards_wallets SET energy = $1, updated_at = NOW() WHERE user_id = $2", [info.maxEnergy, userId]);
+      await c.query("UPDATE rewards_wallets SET energy = $1, energy_updated_at = NOW(), updated_at = NOW() WHERE user_id = $2", [info.maxEnergy, userId]);
       await c.query("COMMIT");
-      return NextResponse.json({ energy: info.maxEnergy, maxEnergy: info.maxEnergy });
+      return NextResponse.json({ energy: info.maxEnergy, maxEnergy: info.maxEnergy, refillSeconds: 0 });
     } catch (e) {
       await c.query("ROLLBACK");
       throw e;

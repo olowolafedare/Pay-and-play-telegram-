@@ -79,3 +79,36 @@ export function applyTaps(requested: number, energy: number, tapPower: number, s
   const tapsUsed = energyUsed > 0 ? Math.ceil(energyUsed / power) : 0;
   return { tapsUsed, energyUsed, gomeCentsEarned: energyUsed };
 }
+
+/** Energy slowly refills by itself: an empty bar becomes full again in this many hours (any level). */
+export const ENERGY_REFILL_HOURS = 6;
+export const ENERGY_REFILL_SECONDS = ENERGY_REFILL_HOURS * 3600;
+
+/**
+ * Work out how much energy has refilled by itself since `energy_updated_at`.
+ * The bar fills evenly: maxEnergy / 6 hours per second (Level 1: about 167 energy an hour).
+ *
+ * Returns the player's energy right now, and how to move `energy_updated_at` when saving it:
+ *  - `advanceSeconds`: move it forward by exactly the time that was "used up" by whole energy points,
+ *    so the leftover part-point keeps counting (taps every second never lose the slow refill);
+ *  - `resetToNow`: the bar is full, so the refill clock restarts now.
+ */
+export function regenEnergy(storedEnergy: number, maxEnergy: number, secondsSinceUpdate: number) {
+  const max = Math.max(1, Math.floor(maxEnergy));
+  const stored = Math.max(0, Math.min(max, Math.floor(Number(storedEnergy) || 0)));
+  const since = Math.max(0, Number.isFinite(secondsSinceUpdate) ? secondsSinceUpdate : 0);
+  const perSecond = max / ENERGY_REFILL_SECONDS;
+  const gained = Math.floor(since * perSecond);
+  if (stored + gained >= max) return { energy: max, gained: max - stored, resetToNow: true, advanceSeconds: 0 };
+  return { energy: stored + gained, gained, resetToNow: false, advanceSeconds: gained / perSecond };
+}
+
+/** Seconds until the bar is full again from `energy` (0 when already full). */
+export function secondsUntilFull(energy: number, maxEnergy: number) {
+  const missing = Math.max(0, maxEnergy - energy);
+  return Math.ceil(missing / (maxEnergy / ENERGY_REFILL_SECONDS));
+}
+
+/** SQL fragment that moves energy_updated_at the way regenEnergy() says. $n = advanceSeconds, or NULL to reset to NOW(). */
+export const ENERGY_CLOCK_SQL = (param: string) =>
+  `CASE WHEN ${param}::float8 IS NULL THEN NOW() ELSE energy_updated_at + make_interval(secs => ${param}::float8) END`;

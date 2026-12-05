@@ -2,7 +2,8 @@
 -- rewarded_ad_events.points_awarded = energy refilled by that ad; daily_reward_claims.points_awarded = energy refilled.
 CREATE TABLE app_users (
  id BIGSERIAL PRIMARY KEY, telegram_id BIGINT NOT NULL UNIQUE, username TEXT, first_name TEXT NOT NULL, last_name TEXT,
- language_code TEXT, referred_by BIGINT REFERENCES app_users(telegram_id), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ language_code TEXT, referred_by BIGINT REFERENCES app_users(telegram_id),
+ country_code TEXT, country_name TEXT, last_country_code TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE rewards_wallets (
  user_id BIGINT PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE, points BIGINT NOT NULL DEFAULT 0 CHECK(points>=0),
@@ -40,3 +41,5 @@ CREATE INDEX idx_rewarded_ad_events_user_created ON rewarded_ad_events(user_id,c
 CREATE INDEX idx_rewards_transactions_user_created ON rewards_transactions(user_id,created_at DESC);
 CREATE INDEX idx_tap_sessions_user_created ON tap_sessions(user_id,created_at DESC);
 CREATE INDEX idx_referrals_referrer ON referrals(referrer_user_id,created_at DESC);
+CREATE INDEX idx_app_users_country ON app_users(country_code);
+-- Admin views: run db/admin_views.sql after this file.

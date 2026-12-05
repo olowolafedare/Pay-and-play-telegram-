@@ -56,3 +56,9 @@
 @media (prefers-reduced-motion:reduce){.tap-float{animation-duration:.4s}.tap-coin,.energy-fill,.progress-fill{transition:none}}
 .tap-float{font-size:22px}
 .invite-note{margin:10px 0 0;font-size:10px;letter-spacing:1px;color:#8795b5}
+.refs-toggle{margin:12px auto 0;display:block;border:1px solid #3a4a70;border-radius:12px;background:transparent;color:#c9d3f2;padding:10px 14px;font-size:12px;font-weight:700;cursor:pointer}
+.refs-card{margin:10px auto 0;max-width:420px;text-align:left;border:1px solid #26324d;background:#111a2d;border-radius:14px;padding:12px 14px}
+.refs-summary{margin:0 0 6px;font-size:11px;letter-spacing:.6px;color:#a9b7d4}
+.refs-row{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #25314b;font-size:13px}
+.refs-row small{color:#8795b5;font-size:11px}.refs-row b{color:#e7c777;font-size:12px}
+.refs-empty{margin:4px 0;font-size:12px;color:#98a5c2}
