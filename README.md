@@ -36,13 +36,11 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
 The app has a bottom menu: **Play** (tap, energy, ads, daily), **Friends** (invite + referral list),
 **Tasks** (Join our channel) and **Top** (leaderboard, top 20).
 
-## "Join our channel" task (+5 Gome, once)
+## "Join our channel" link (no reward)
 - Until `TELEGRAM_CHANNEL` is set, the task shows **Coming soon**.
-- To turn it on: create a **public** channel, add your bot to it as an **admin**, then in Cloudflare
-  (Worker > Settings > Variables and Secrets) add `TELEGRAM_CHANNEL` = `@yourchannel` (or `https://t.me/yourchannel`) and deploy.
-- Anti-cheat: the bot checks with Telegram that the player is really in the channel before paying, and
-  `task_claims` allows one claim per player forever, so leaving and joining again never pays twice.
-- The reward amount is `CHANNEL_REWARD_CENTS` in `lib/channel.ts`. Claims show in the `admin_task_claims` view.
+- To turn it on: in Cloudflare (Worker > Settings > Variables and Secrets) add
+  `TELEGRAM_CHANNEL` = `@yourchannel` (or `https://t.me/yourchannel`) and deploy.
+- Tapping **Join** just opens the channel. No Gome is paid and the bot does not need to be a channel admin.
 
 ## Admin views (Neon)
 Three read-only views show player data in the Neon console (Tables, or SQL Editor):

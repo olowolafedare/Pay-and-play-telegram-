@@ -34,8 +34,8 @@ type Player = {
   dailyClaimed: boolean;
   friendsInvited: number;
   referralCode: string;
-  /** "Join our channel" task. url is null until the channel is set up ("Coming soon"). */
-  channel?: { url: string | null; rewardCents: number; claimed: boolean };
+  /** "Join our channel" link. url is null until the channel is set up ("Coming soon"). */
+  channel?: { url: string | null };
 };
 type Tab = "play" | "friends" | "tasks" | "top";
 type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string };
@@ -69,7 +69,6 @@ export default function TelegramApp() {
   const [floats, setFloats] = useState<Float[]>([]);
   const [tab, setTab] = useState<Tab>("play");
   const [taskMsg, setTaskMsg] = useState("");
-  const [channelOpened, setChannelOpened] = useState(false);
   const [refs, setRefs] = useState<{ total: number; bonusCents: number; referrals: Referral[] } | null>(null);
   const [refsLoading, setRefsLoading] = useState(false);
 
@@ -330,26 +329,6 @@ export default function TelegramApp() {
     const w = window.Telegram?.WebApp;
     if (w?.openTelegramLink) w.openTelegramLink(url);
     else window.open(url, "_blank");
-    setChannelOpened(true);
-    setTaskMsg("Join the channel, then come back and tap Check to get your Gome.");
-  }
-
-  async function claimChannel() {
-    if (!player?.channel || busy) return;
-    setBusy(true);
-    setTaskMsg("Checking…");
-    try {
-      const d = await api("/api/game/tasks/channel", "POST");
-      setPlayer(p => (p ? { ...p, gomeCents: d.gomeCents, channel: p.channel ? { ...p.channel, claimed: true } : p.channel } : p));
-      setTaskMsg("🎉 +" + formatGome(d.rewardCents) + " Gome added. Thanks for joining!");
-      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("success");
-    } catch (e) {
-      const m = e instanceof Error ? e.message : "Could not check right now.";
-      if (e instanceof ApiError && e.status === 409) setPlayer(p => (p && p.channel ? { ...p, channel: { ...p.channel, claimed: true } } : p));
-      setTaskMsg(m);
-    } finally {
-      setBusy(false);
-    }
   }
 
   function invite() {
@@ -464,23 +443,20 @@ export default function TelegramApp() {
 
       {tab === "tasks" ? (
         <section className="page">
-          <span className="eyebrow">EXTRA GOME</span>
+          <span className="eyebrow">COMMUNITY</span>
           <h2>Tasks</h2>
-          <p className="page-intro">Complete tasks to earn bonus Gome. Each task pays once.</p>
+          <p className="page-intro">Stay connected with Gome.</p>
           <div className="task-card">
             <div className="task-icon">📢</div>
             <div className="task-body">
               <strong>Join our Telegram channel</strong>
-              <small>News, updates and new features · +{formatGome(ch?.rewardCents ?? 500)} Gome</small>
+              <small>News, updates and new features</small>
             </div>
             <div className="task-action">
               {!ch?.url ? <span className="task-soon">Coming soon</span>
-                : ch.claimed ? <span className="task-done">✓ Done</span>
-                : channelOpened ? <button onClick={claimChannel} disabled={busy}>Check</button>
                 : <button onClick={openChannel}>Join</button>}
             </div>
           </div>
-          {ch?.url && !ch.claimed && channelOpened ? <button className="link-button" onClick={openChannel}>Open the channel again</button> : null}
           {taskMsg ? <p className="game-message" role="status">{taskMsg}</p> : null}
         </section>
       ) : null}
