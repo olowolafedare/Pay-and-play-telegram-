@@ -34,7 +34,10 @@ type Player = {
   dailyClaimed: boolean;
   friendsInvited: number;
   referralCode: string;
+  /** "Join our channel" task. url is null until the channel is set up ("Coming soon"). */
+  channel?: { url: string | null; rewardCents: number; claimed: boolean };
 };
+type Tab = "play" | "friends" | "tasks" | "top";
 type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string };
 type Leader = { rank: number; name: string; gomeCents: number };
 type Float = { id: number; x: number; y: number; label: string };
@@ -64,7 +67,9 @@ export default function TelegramApp() {
   const [energy, setEnergy] = useState(0);
   const [unsentCents, setUnsentCents] = useState(0); // Gome shown on screen but not yet confirmed by the server
   const [floats, setFloats] = useState<Float[]>([]);
-  const [showRefs, setShowRefs] = useState(false);
+  const [tab, setTab] = useState<Tab>("play");
+  const [taskMsg, setTaskMsg] = useState("");
+  const [channelOpened, setChannelOpened] = useState(false);
   const [refs, setRefs] = useState<{ total: number; bonusCents: number; referrals: Referral[] } | null>(null);
   const [refsLoading, setRefsLoading] = useState(false);
 
@@ -299,10 +304,8 @@ export default function TelegramApp() {
     }
   }
 
-  async function toggleReferrals() {
-    const open = !showRefs;
-    setShowRefs(open);
-    if (!open || refsLoading) return;
+  async function loadReferrals() {
+    if (refsLoading) return;
     setRefsLoading(true);
     try {
       setRefs(await api("/api/game/referrals"));
@@ -313,11 +316,47 @@ export default function TelegramApp() {
     }
   }
 
+  function openTab(t: Tab) {
+    setTab(t);
+    setTaskMsg("");
+    window.Telegram?.WebApp?.HapticFeedback?.impactOccurred("light");
+    if (t === "friends") void loadReferrals();
+    if (t === "top" && initData) void api("/api/leaderboard").then(l => setLeaders(l.leaderboard)).catch(() => undefined);
+  }
+
+  function openChannel() {
+    const url = player?.channel?.url;
+    if (!url) return;
+    const w = window.Telegram?.WebApp;
+    if (w?.openTelegramLink) w.openTelegramLink(url);
+    else window.open(url, "_blank");
+    setChannelOpened(true);
+    setTaskMsg("Join the channel, then come back and tap Check to get your Gome.");
+  }
+
+  async function claimChannel() {
+    if (!player?.channel || busy) return;
+    setBusy(true);
+    setTaskMsg("Checking…");
+    try {
+      const d = await api("/api/game/tasks/channel", "POST");
+      setPlayer(p => (p ? { ...p, gomeCents: d.gomeCents, channel: p.channel ? { ...p.channel, claimed: true } : p.channel } : p));
+      setTaskMsg("🎉 +" + formatGome(d.rewardCents) + " Gome added. Thanks for joining!");
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("success");
+    } catch (e) {
+      const m = e instanceof Error ? e.message : "Could not check right now.";
+      if (e instanceof ApiError && e.status === 409) setPlayer(p => (p && p.channel ? { ...p, channel: { ...p.channel, claimed: true } } : p));
+      setTaskMsg(m);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function invite() {
     if (!player) return;
     const bot = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME;
     if (!bot) {
-      setMessage("Bot username is not configured yet.");
+      setTaskMsg("Bot username is not configured yet.");
       return;
     }
     const link = "https://t.me/" + bot + "?startapp=" + player.referralCode;
@@ -325,7 +364,7 @@ export default function TelegramApp() {
     const webApp = window.Telegram?.WebApp;
     if (webApp?.openTelegramLink) webApp.openTelegramLink(shareUrl);
     else if (navigator.share) void navigator.share({ title: "Join Gome Coin", text: "Watch, tap and earn Gome!", url: link }).catch(() => undefined);
-    else void navigator.clipboard.writeText(link).then(() => setMessage("Referral link copied."));
+    else void navigator.clipboard.writeText(link).then(() => setTaskMsg("Referral link copied."));
   }
 
   const shownCents = player ? player.gomeCents + unsentCents : null;
@@ -335,69 +374,81 @@ export default function TelegramApp() {
   const atMax = !!player && player.atMaxLevel;
   const refillIn = player ? secondsUntilFull(energy, maxEnergy) : 0;
 
+  const ch = player?.channel;
+  const tabs: { key: Tab; icon: string; label: string }[] = [
+    { key: "play", icon: "🪙", label: "Play" },
+    { key: "friends", icon: "👥", label: "Friends" },
+    { key: "tasks", icon: "✅", label: "Tasks" },
+    { key: "top", icon: "🏆", label: "Top" },
+  ];
+
   return (
-    <main className="game-shell">
+    <main className="game-shell has-tabbar">
       <header className="game-header">
         <div className="brand"><span className="brand-mark">G</span><span>GOME <b>COIN</b></span></div>
-        <span className="tag">MINI APP</span>
+        <span className="tag">{shownCents !== null ? formatGome(shownCents) + " GOME" : "MINI APP"}</span>
       </header>
 
-      <section className="game-hero">
-        <div className="eyebrow"><span className="pulse" /> WATCH • TAP • EARN</div>
-        <div className="balance-card">
-          <span>YOUR GOME COIN</span>
-          <strong>{shownCents !== null ? formatGome(shownCents) : "—"}</strong>
-          <small>100 energy = 1 Gome</small>
-        </div>
-
-        <div className="coin-wrap">
-          <button
-            ref={coinRef}
-            className={"tap-coin" + (empty ? " is-empty" : "")}
-            onPointerDown={onCoinPointerDown}
-            onKeyDown={onCoinKey}
-            onContextMenu={(e: { preventDefault: () => void }) => e.preventDefault()}
-            disabled={!player}
-            aria-label="Tap Gome coin to turn energy into Gome"
-          >
-            <span>G</span><small>GOME</small>
-            {floats.map(f => <i key={f.id} className="tap-float" style={{ left: f.x, top: f.y }}>{f.label}</i>)}
-          </button>
-        </div>
-        <div className="tap-power">{player ? player.tapPower : 1} <span>ENERGY PER TAP · +{((player?.tapPower ?? 1) / 100).toFixed(2)} GOME</span></div>
-
-        <div className="energy-card" aria-label={"Energy " + energy + " of " + maxEnergy}>
-          <div className="energy-heading"><span>⚡ ENERGY</span><b>{player ? energy.toLocaleString() : "—"} <small>/ {maxEnergy.toLocaleString()}</small></b></div>
-          <div className="energy-track"><div className="energy-fill" style={{ width: energyPct + "%" }} /></div>
-          <div className="energy-footer">{player ? (energy >= maxEnergy ? "FULL" : "REFILLING · FULL IN " + formatDuration(refillIn).toUpperCase() + " · OR WATCH AN AD") : ""}</div>
-        </div>
-
-        <div className="upgrade-card">
-          <div className="upgrade-heading"><span>LEVEL {player?.level ?? 1}</span><b>{atMax ? "MAX" : (player?.levelProgress ?? 0) + "%"}</b></div>
-          <div className="progress-track"><div className="progress-fill" style={{ width: (player?.levelProgress ?? 0) + "%" }} /></div>
-          <div className="upgrade-footer">
-            <span>UPGRADE PROGRESS</span>
-            <strong>{atMax ? "MAX LEVEL" : "NEXT: LEVEL " + ((player?.level ?? 1) + 1)}</strong>
+      {tab === "play" ? (
+        <section className="game-hero">
+          <div className="eyebrow"><span className="pulse" /> WATCH • TAP • EARN</div>
+          <div className="balance-card">
+            <span>YOUR GOME COIN</span>
+            <strong>{shownCents !== null ? formatGome(shownCents) : "—"}</strong>
+            <small>100 energy = 1 Gome</small>
           </div>
-        </div>
 
-        <p className="game-message" role="status">{message}</p>
-        <div className="game-actions">
-          <button className="ad-button" onClick={watchAd} disabled={!player?.dailyClaimed || busy} title={!player?.dailyClaimed ? "Claim your daily energy first" : "Watch a rewarded ad to refill your energy"}>▶ Watch ad · Refill energy <small>{!player?.dailyClaimed ? "CLAIM DAILY ENERGY FIRST" : "COUNTS TOWARD NEXT LEVEL"}</small></button>
-          <button onClick={daily} disabled={!player || busy || player.dailyClaimed}>🎁 {player?.dailyClaimed ? "Daily claimed" : "Daily full energy"}</button>
-          <button onClick={invite} disabled={!player}>↗ Invite · +10 Gome</button>
-        </div>
-        {player ? (
-          <button className="refs-toggle" onClick={toggleReferrals} aria-expanded={showRefs}>
-            {(() => { const n = refs?.total ?? player.friendsInvited; return "👥 " + n + " friend" + (n === 1 ? "" : "s") + " invited · " + (showRefs ? "Hide list ▲" : "See list ▼"); })()}
-          </button>
-        ) : null}
-        {showRefs ? (
+          <div className="coin-wrap">
+            <button
+              ref={coinRef}
+              className={"tap-coin" + (empty ? " is-empty" : "")}
+              onPointerDown={onCoinPointerDown}
+              onKeyDown={onCoinKey}
+              onContextMenu={(e: { preventDefault: () => void }) => e.preventDefault()}
+              disabled={!player}
+              aria-label="Tap Gome coin to turn energy into Gome"
+            >
+              <span>G</span><small>GOME</small>
+              {floats.map(f => <i key={f.id} className="tap-float" style={{ left: f.x, top: f.y }}>{f.label}</i>)}
+            </button>
+          </div>
+          <div className="tap-power">{player ? player.tapPower : 1} <span>ENERGY PER TAP · +{((player?.tapPower ?? 1) / 100).toFixed(2)} GOME</span></div>
+
+          <div className="energy-card" aria-label={"Energy " + energy + " of " + maxEnergy}>
+            <div className="energy-heading"><span>⚡ ENERGY</span><b>{player ? energy.toLocaleString() : "—"} <small>/ {maxEnergy.toLocaleString()}</small></b></div>
+            <div className="energy-track"><div className="energy-fill" style={{ width: energyPct + "%" }} /></div>
+            <div className="energy-footer">{player ? (energy >= maxEnergy ? "FULL" : "REFILLING · FULL IN " + formatDuration(refillIn).toUpperCase() + " · OR WATCH AN AD") : ""}</div>
+          </div>
+
+          <div className="upgrade-card">
+            <div className="upgrade-heading"><span>LEVEL {player?.level ?? 1}</span><b>{atMax ? "MAX" : (player?.levelProgress ?? 0) + "%"}</b></div>
+            <div className="progress-track"><div className="progress-fill" style={{ width: (player?.levelProgress ?? 0) + "%" }} /></div>
+            <div className="upgrade-footer">
+              <span>UPGRADE PROGRESS</span>
+              <strong>{atMax ? "MAX LEVEL" : "NEXT: LEVEL " + ((player?.level ?? 1) + 1)}</strong>
+            </div>
+          </div>
+
+          <p className="game-message" role="status">{message}</p>
+          <div className="game-actions">
+            <button className="ad-button" onClick={watchAd} disabled={!player?.dailyClaimed || busy} title={!player?.dailyClaimed ? "Claim your daily energy first" : "Watch a rewarded ad to refill your energy"}>▶ Watch ad · Refill energy <small>{!player?.dailyClaimed ? "CLAIM DAILY ENERGY FIRST" : "COUNTS TOWARD NEXT LEVEL"}</small></button>
+            <button className="wide" onClick={daily} disabled={!player || busy || player.dailyClaimed}>🎁 {player?.dailyClaimed ? "Daily claimed" : "Daily full energy"}</button>
+          </div>
+        </section>
+      ) : null}
+
+      {tab === "friends" ? (
+        <section className="page">
+          <span className="eyebrow">INVITE & EARN</span>
+          <h2>Friends</h2>
+          <p className="page-intro">Get <b>+10 Gome</b> for every new friend who opens the game through your link.</p>
+          <button className="primary-button" onClick={invite} disabled={!player}>↗ Invite friends</button>
+          {taskMsg ? <p className="game-message" role="status">{taskMsg}</p> : null}
           <div className="refs-card">
             {refsLoading && !refs ? <p className="refs-empty">Loading…</p>
-              : !refs || refs.referrals.length === 0 ? <p className="refs-empty">No referrals yet. Tap Invite to share your link: you get +10 Gome for each new friend.</p>
+              : !refs || refs.referrals.length === 0 ? <p className="refs-empty">No friends invited yet. Tap Invite friends to share your link.</p>
               : <>
-                  <p className="refs-summary">{refs.total} friend{refs.total === 1 ? "" : "s"} joined · {formatGome(refs.bonusCents)} Gome earned</p>
+                  <p className="refs-summary">{refs.total} friend{refs.total === 1 ? "" : "s"} invited · {formatGome(refs.bonusCents)} Gome earned</p>
                   {refs.referrals.map((r, i) => (
                     <div className="refs-row" key={i}>
                       <span>{r.name}{r.username ? <small> @{r.username}</small> : null}</span>
@@ -408,14 +459,46 @@ export default function TelegramApp() {
                   {refs.total > refs.referrals.length ? <p className="refs-empty">Showing your newest {refs.referrals.length}.</p> : null}
                 </>}
           </div>
-        ) : null}
-      </section>
+        </section>
+      ) : null}
 
-      <section className="leader-card">
-        <div className="leader-heading"><div><span className="eyebrow">COMMUNITY</span><h2>Leaderboard</h2></div><span className="tag">TOP 20</span></div>
-        {leaders.length ? leaders.slice(0, 20).map(x => <div className="leader-row" key={x.rank}><span className="rank">{x.rank}</span><span>{x.name}</span><b>{formatGome(x.gomeCents)} GOME</b></div>) : <p className="leader-empty">Leaderboard appears when players join.</p>}
-      </section>
-      <footer><span>© {new Date().getFullYear()} Gome</span><span>PLAY FAIR. HAVE FUN.</span></footer>
+      {tab === "tasks" ? (
+        <section className="page">
+          <span className="eyebrow">EXTRA GOME</span>
+          <h2>Tasks</h2>
+          <p className="page-intro">Complete tasks to earn bonus Gome. Each task pays once.</p>
+          <div className="task-card">
+            <div className="task-icon">📢</div>
+            <div className="task-body">
+              <strong>Join our Telegram channel</strong>
+              <small>News, updates and new features · +{formatGome(ch?.rewardCents ?? 500)} Gome</small>
+            </div>
+            <div className="task-action">
+              {!ch?.url ? <span className="task-soon">Coming soon</span>
+                : ch.claimed ? <span className="task-done">✓ Done</span>
+                : channelOpened ? <button onClick={claimChannel} disabled={busy}>Check</button>
+                : <button onClick={openChannel}>Join</button>}
+            </div>
+          </div>
+          {ch?.url && !ch.claimed && channelOpened ? <button className="link-button" onClick={openChannel}>Open the channel again</button> : null}
+          {taskMsg ? <p className="game-message" role="status">{taskMsg}</p> : null}
+        </section>
+      ) : null}
+
+      {tab === "top" ? (
+        <section className="leader-card page">
+          <div className="leader-heading"><div><span className="eyebrow">COMMUNITY</span><h2>Leaderboard</h2></div><span className="tag">TOP 20</span></div>
+          {leaders.length ? leaders.slice(0, 20).map(x => <div className="leader-row" key={x.rank}><span className="rank">{x.rank}</span><span>{x.name}</span><b>{formatGome(x.gomeCents)} GOME</b></div>) : <p className="leader-empty">Leaderboard appears when players join.</p>}
+        </section>
+      ) : null}
+
+      <nav className="tabbar" aria-label="Pages">
+        {tabs.map(t => (
+          <button key={t.key} className={tab === t.key ? "active" : ""} onClick={() => openTab(t.key)} aria-current={tab === t.key ? "page" : undefined}>
+            <span>{t.icon}</span><small>{t.label}</small>
+          </button>
+        ))}
+      </nav>
     </main>
   );
 }

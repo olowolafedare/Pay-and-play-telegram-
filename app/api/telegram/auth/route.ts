@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getInitData, verifyTelegramInitData } from "@/lib/telegram";
 import { levelInfo, REFERRAL_BONUS_CENTS, regenEnergy, secondsUntilFull } from "@/lib/game";
 import { requestCountry } from "@/lib/country";
+import { CHANNEL_REWARD_CENTS, CHANNEL_TASK_KEY, channelUrl } from "@/lib/channel";
 
 export const runtime = "nodejs";
 
@@ -66,6 +67,7 @@ export async function POST(req: Request) {
       const invited = await client.query("SELECT COUNT(*)::int AS n FROM referrals WHERE referrer_user_id = $1", [account.id]);
       // Time of the last credited ad: lets the app notice a new refill without revealing how many ads were watched.
       const lastAd = await client.query("SELECT MAX(created_at)::text AS at FROM rewarded_ad_events WHERE user_id = $1", [account.id]);
+      const channelClaim = await client.query("SELECT 1 FROM task_claims WHERE user_id = $1 AND task_key = $2", [account.id, CHANNEL_TASK_KEY]);
       await client.query("COMMIT");
 
       const info = levelInfo(Number(wallet.rows[0].ads_watched));
@@ -87,6 +89,8 @@ export async function POST(req: Request) {
         dailyClaimed: dailyClaim.rows.length > 0,
         friendsInvited: Number(invited.rows[0].n),
         referralCode: "ref_" + account.telegram_id,
+        /** "Join our channel" task. url is null until TELEGRAM_CHANNEL is set (app shows "Coming soon"). */
+        channel: { url: channelUrl(), rewardCents: CHANNEL_REWARD_CENTS, claimed: channelClaim.rows.length > 0 },
       });
     } catch (error) {
       await client.query("ROLLBACK");

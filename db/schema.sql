@@ -15,7 +15,7 @@ CREATE TABLE rewards_wallets (
 );
 CREATE TABLE rewards_transactions (
  id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
- type TEXT NOT NULL CHECK(type IN ('tap','daily_reward','ad_reward','referral_bonus','admin_adjustment')),
+ type TEXT NOT NULL CHECK(type IN ('tap','daily_reward','ad_reward','referral_bonus','admin_adjustment','task_reward')),
  points BIGINT NOT NULL CHECK(points>0), idempotency_key TEXT NOT NULL UNIQUE, metadata JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE tap_sessions (
@@ -42,4 +42,8 @@ CREATE INDEX idx_rewards_transactions_user_created ON rewards_transactions(user_
 CREATE INDEX idx_tap_sessions_user_created ON tap_sessions(user_id,created_at DESC);
 CREATE INDEX idx_referrals_referrer ON referrals(referrer_user_id,created_at DESC);
 CREATE INDEX idx_app_users_country ON app_users(country_code);
+CREATE TABLE task_claims (
+ id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, task_key TEXT NOT NULL,
+ points_awarded BIGINT NOT NULL DEFAULT 0 CHECK(points_awarded>=0), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(user_id, task_key)
+);
 -- Admin views: run db/admin_views.sql after this file.

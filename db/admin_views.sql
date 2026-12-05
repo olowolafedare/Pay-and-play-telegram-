@@ -68,3 +68,13 @@ LEFT JOIN rewards_wallets w ON w.user_id = u.id
 LEFT JOIN referrals r ON r.referred_user_id = u.id
 GROUP BY COALESCE(u.country_name, 'Unknown'), u.country_code
 ORDER BY players DESC;
+
+-- Who claimed task rewards (e.g. "Join our channel").
+DROP VIEW IF EXISTS admin_task_claims;
+CREATE VIEW admin_task_claims AS
+SELECT t.created_at AS claimed_at, t.task_key, u.telegram_id,
+       COALESCE('@' || u.username, u.first_name) AS player,
+       COALESCE(u.country_name, 'Unknown') AS country,
+       ROUND(t.points_awarded / 100.0, 2) AS gome
+  FROM task_claims t JOIN app_users u ON u.id = t.user_id
+ ORDER BY t.created_at DESC;

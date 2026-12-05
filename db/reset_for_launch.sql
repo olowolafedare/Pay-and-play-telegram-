@@ -9,5 +9,7 @@ DELETE FROM rewards_transactions;
 DELETE FROM tap_sessions;
 DELETE FROM daily_reward_claims;
 DELETE FROM rewarded_ad_events;
+-- Gome is reset to 0, so players may claim task rewards (e.g. Join channel) once more after launch.
+DELETE FROM task_claims;
 UPDATE referrals SET bonus_awarded = 0;
 COMMIT;

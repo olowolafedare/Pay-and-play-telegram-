@@ -32,6 +32,18 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
 - Every confirmed ad is stored in `rewarded_ad_events` with Monetag's `estimated_price`, so total ad revenue
   can be added up, e.g. `SELECT SUM(estimated_price), COUNT(*) FROM rewarded_ad_events;`
 
+## Pages
+The app has a bottom menu: **Play** (tap, energy, ads, daily), **Friends** (invite + referral list),
+**Tasks** (Join our channel) and **Top** (leaderboard, top 20).
+
+## "Join our channel" task (+5 Gome, once)
+- Until `TELEGRAM_CHANNEL` is set, the task shows **Coming soon**.
+- To turn it on: create a **public** channel, add your bot to it as an **admin**, then in Cloudflare
+  (Worker > Settings > Variables and Secrets) add `TELEGRAM_CHANNEL` = `@yourchannel` (or `https://t.me/yourchannel`) and deploy.
+- Anti-cheat: the bot checks with Telegram that the player is really in the channel before paying, and
+  `task_claims` allows one claim per player forever, so leaving and joining again never pays twice.
+- The reward amount is `CHANNEL_REWARD_CENTS` in `lib/channel.ts`. Claims show in the `admin_task_claims` view.
+
 ## Admin views (Neon)
 Three read-only views show player data in the Neon console (Tables, or SQL Editor):
 - `admin_player_overview`: every player with Gome coin, level, ads watched, country, who invited them, how many they invited, joined / last seen.
@@ -55,6 +67,7 @@ See `.env.example`.
 - `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME`: bot username without @.
 - `MONETAG_POSTBACK_SECRET`: shared secret for the Monetag postback URL.
 - `REWARDED_AD_WEBHOOK_SECRET`: optional, for a non-Monetag ad provider.
+- `TELEGRAM_CHANNEL`: optional, your public channel, e.g. `@gomecoin`, for the Join channel task.
 - `GAME_MAX_TAPS_PER_SECOND` (default 15), `GAME_TAP_BURST` (default 30): optional anti-cheat tuning.
 
 ## Go-live steps
