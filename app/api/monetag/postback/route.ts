@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { creditAdView } from "@/lib/ads";
+import { settleAdSession } from "@/lib/ads";
 
 export const runtime = "nodejs";
 
@@ -9,7 +9,8 @@ export const runtime = "nodejs";
  * Monetag postback. Monetag calls this URL from its servers after each ad event:
  *   /api/monetag/postback?secret=...&zone_id={zone_id}&event_type={event_type}
  *     &reward_event_type={reward_event_type}&ymid={ymid}&estimated_price={estimated_price}
- * A paid ("valued") impression refills the player's energy and counts toward their level.
+ * A paid ("valued") impression refills the player's energy and counts toward their level, but only if the
+ * player also kept the ad open for AD_MIN_WATCH_SECONDS (timed by the server: see settleAdSession in lib/ads.ts).
  * Every call is logged (without the secret) so it can be checked in Cloudflare > Workers > pay-and-play-telegram > Logs.
  */
 type Result = { status: number; body: Record<string, unknown>; outcome: string };
@@ -49,7 +50,7 @@ async function handle(params: URLSearchParams): Promise<Result> {
     return { status: 200, outcome: "ignored_not_valued_impression", body: { ok: true, awarded: 0 } };
   }
 
-  // The app creates ymid as gome_<Telegram user ID>_<unique 32-hex id>.
+  // The server creates ymid in /api/game/ad-start as gome_<Telegram user ID>_<unique 32-hex id>.
   const match = /^gome_(\d{1,20})_([a-f0-9]{32})$/.exec(ymid);
   if (!match) return { status: 400, outcome: "bad_ymid", body: { error: "Invalid ad reference." } };
   const telegramId = match[1];
@@ -57,40 +58,31 @@ async function handle(params: URLSearchParams): Promise<Result> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
-    const user = await client.query("SELECT id FROM app_users WHERE telegram_id = $1 FOR UPDATE", [telegramId]);
-    if (!user.rowCount) {
+    // The app asks the server for every ad first (/api/game/ad-start), so a real ad always has a session.
+    const session = await client.query(
+      "SELECT s.user_id FROM ad_sessions s JOIN app_users u ON u.id = s.user_id WHERE s.ymid = $1 AND u.telegram_id = $2 FOR UPDATE OF s",
+      [ymid, telegramId]
+    );
+    if (!session.rowCount) {
+      // Unknown reference (made up, or from an old copy of the app): never rewarded. 200 so Monetag doesn't retry.
       await client.query("ROLLBACK");
-      return { status: 404, outcome: "player_not_found", body: { error: "Player not found." } };
-    }
-    const userId = user.rows[0].id;
-
-    const claim = await client.query("SELECT 1 FROM daily_reward_claims WHERE user_id = $1 AND claim_date = CURRENT_DATE", [userId]);
-    if (!claim.rowCount) {
-      await client.query("ROLLBACK");
-      return { status: 200, outcome: "daily_claim_required", body: { ok: true, awarded: 0, reason: "daily_claim_required" } };
+      return { status: 200, outcome: "unknown_ad_session", body: { ok: true, awarded: 0, reason: "unknown_ad_session" } };
     }
 
-    // Refill energy to the level max, count the ad toward the next level, and store Monetag's price estimate.
+    // Record Monetag's paid confirmation and price on the session, even if the player closed the ad too early,
+    // so admin_ad_sessions shows all the ad money, not only the ads that refilled energy.
     const rawPrice = Number(params.get("estimated_price"));
-    const result = await creditAdView(client, userId, ymid, {
-      estimatedPrice: Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : null,
-      metadata: { provider: "monetag", zoneId, eventType, rewardType },
-    });
-    if (result.status === "duplicate") {
-      await client.query("ROLLBACK");
-      return { status: 200, outcome: "duplicate", body: { ok: true, duplicate: true } };
-    }
-    if (result.status === "limited") {
-      // Answer 200 so Monetag doesn't keep retrying; the view just isn't rewarded.
-      await client.query("ROLLBACK");
-      return { status: 200, outcome: "ad_limit_" + result.reason, body: { ok: true, awarded: 0, reason: "ad_limit_" + result.reason } };
-    }
+    await client.query(
+      `UPDATE ad_sessions SET valued = TRUE, postback_at = COALESCE(postback_at, NOW()), estimated_price = $2,
+              metadata = metadata || $3::jsonb WHERE ymid = $1`,
+      [ymid, Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : null, JSON.stringify({ zoneId, eventType, rewardType })]
+    );
+
+    // Refill only if the ad was also open long enough (the app may not have reported the close yet).
+    const result = await settleAdSession(client, ymid);
     await client.query("COMMIT");
-    return {
-      status: 200,
-      outcome: result.referralPaid ? "credited_referral_paid" : "credited",
-      body: { ok: true, energy: result.energy, level: result.level, adsWatched: result.adsWatched },
-    };
+    const outcome = result.status === "credited" ? (result.referralPaid ? "credited_referral_paid" : "credited") : result.status;
+    return { status: 200, outcome, body: { ok: true, status: result.status, watchedSeconds: result.watchedSeconds } };
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     return { status: 500, outcome: "server_error:" + (e instanceof Error ? e.message.slice(0, 120) : "unknown"), body: { error: "Unable to process reward." } };

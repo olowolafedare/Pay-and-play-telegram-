@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
-import { ENERGY_REFILL_SECONDS, secondsUntilFull } from "@/lib/game";
+import { ENERGY_REFILL_SECONDS, secondsUntilFull, type TapSample } from "@/lib/game";
 
 declare global {
   interface Window {
@@ -33,6 +33,8 @@ type Player = {
   /** Seconds until ads can refill energy again (0 = available now). Anti-spam limit set on the server. */
   adRetryInSeconds?: number;
   levelProgress: number;
+  /** Seconds until tapping unlocks after the server detected an auto-clicker (0 = not locked). */
+  tapLockedSeconds?: number;
   dailyClaimed: boolean;
   friendsInvited: number;
   referralCode: string;
@@ -43,10 +45,10 @@ type Tab = "play" | "friends" | "tasks" | "top";
 type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string; pending?: boolean };
 type Leader = { rank: number; name: string; gomeCents: number };
 type Float = { id: number; x: number; y: number; label: string };
-type Batch = { taps: number; used: number; batchId: string };
+type Batch = { taps: number; used: number; batchId: string; samples: TapSample[]; untrusted: number };
 
 class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  constructor(message: string, public status: number, public data: Record<string, unknown> = {}) { super(message); }
 }
 
 // Send queued taps every 3 seconds (was 1s). Taps still show instantly on screen; this just cuts
@@ -80,6 +82,17 @@ export default function TelegramApp() {
   const energyRef = useRef(0);
   const pendingTapsRef = useRef(0);
   const pendingUsedRef = useRef(0);
+  // One [ms since previous tap, x, y] per pending tap, plus whether each tap came from a real finger.
+  // The server uses these to spot auto-clicker apps (same spot, machine-perfect rhythm).
+  const pendingSamplesRef = useRef<TapSample[]>([]);
+  const pendingTrustedRef = useRef<boolean[]>([]);
+  const lastTapTimeRef = useRef(0);
+  // When the server's auto-clicker lock ends (ms timestamp).
+  const tapLockedUntilRef = useRef(0);
+  const noteTapLock = (seconds: unknown) => {
+    const s = Math.max(0, Number(seconds) || 0);
+    tapLockedUntilRef.current = s > 0 ? Date.now() + s * 1000 : 0;
+  };
   const inflightRef = useRef<Batch | null>(null);
   const sendingRef = useRef(false);
   const playerRef = useRef<Player | null>(null);
@@ -112,7 +125,7 @@ export default function TelegramApp() {
       body: body ? JSON.stringify(body) : undefined,
     });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new ApiError(d.error ?? "Request failed", r.status);
+    if (!r.ok) throw new ApiError(d.error ?? "Request failed", r.status, d);
     return d;
   }, [initData]);
 
@@ -123,6 +136,7 @@ export default function TelegramApp() {
       const p: Player = await api("/api/telegram/auth", "POST");
       setPlayer(p);
       noteAdLimit(p);
+      noteTapLock(p.tapLockedSeconds);
       setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
       const l = await api("/api/leaderboard");
       setLeaders(l.leaderboard);
@@ -147,21 +161,34 @@ export default function TelegramApp() {
       const share = taps === pendingTapsRef.current ? pendingUsedRef.current : Math.round(pendingUsedRef.current * (taps / pendingTapsRef.current));
       pendingTapsRef.current -= taps;
       pendingUsedRef.current -= share;
-      inflightRef.current = { taps, used: share, batchId: crypto.randomUUID() };
+      const samples = pendingSamplesRef.current.splice(0, taps);
+      const untrusted = pendingTrustedRef.current.splice(0, taps).filter(t => !t).length;
+      inflightRef.current = { taps, used: share, batchId: crypto.randomUUID(), samples, untrusted };
     }
     const batch = inflightRef.current;
     if (!batch) return;
     sendingRef.current = true;
     try {
-      const d = await api("/api/game/tap", "POST", { taps: batch.taps, batchId: batch.batchId }, keepalive);
+      const d = await api("/api/game/tap", "POST", { taps: batch.taps, batchId: batch.batchId, samples: batch.samples, untrusted: batch.untrusted }, keepalive);
       inflightRef.current = null;
       setPlayer(p => (p ? { ...p, gomeCents: d.gomeCents, maxEnergy: d.maxEnergy ?? p.maxEnergy, tapPower: d.tapPower ?? p.tapPower } : p));
       setServerEnergy(Math.max(0, Number(d.energy) - pendingUsedRef.current));
       if (!d.duplicate && d.energyUsed < batch.used) setMessage("Some taps weren't counted. Slow down a little.");
     } catch (e) {
       if (e instanceof ApiError) {
-        // The server rejected it (e.g. session expired) — drop the batch instead of retrying forever.
+        // The server rejected it (e.g. session expired, or auto-clicker detected): drop the batch instead of retrying forever.
         inflightRef.current = null;
+        if (e.status === 422 || e.status === 423) {
+          // Auto-clicker: these taps weren't counted. If tapping is now locked, drop the unsent taps too.
+          noteTapLock(e.data.tapLockedSeconds);
+          if (tapLockedUntilRef.current > Date.now()) {
+            pendingTapsRef.current = 0; pendingUsedRef.current = 0;
+            pendingSamplesRef.current = []; pendingTrustedRef.current = [];
+          }
+          window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("error");
+        }
+        // Put the energy bar back to what the server says (the rejected taps didn't spend any).
+        if (typeof e.data.energy === "number") setServerEnergy(Math.max(0, e.data.energy - pendingUsedRef.current));
         setMessage(e.status === 401 ? "Session expired. Close and reopen the Mini App." : e.message);
       }
       // Otherwise it's a network error: keep the batch and retry on the next tick.
@@ -212,9 +239,17 @@ export default function TelegramApp() {
     return () => clearInterval(t);
   }, []);
 
-  function registerTap(clientX?: number, clientY?: number) {
+  function registerTap(clientX?: number, clientY?: number, trusted = true) {
     const p = playerRef.current;
     if (!p) return;
+    if (tapLockedUntilRef.current > Date.now()) {
+      const now = Date.now();
+      if (now - lastEmptyWarn.current > 1500) {
+        lastEmptyWarn.current = now;
+        setMessage("Auto-clicker detected. You are suspended from tapping for " + formatDuration((tapLockedUntilRef.current - now) / 1000) + ". Only real taps earn Gome.");
+      }
+      return;
+    }
     if (energyRef.current < 1) {
       const now = Date.now();
       if (now - lastEmptyWarn.current > 1500) {
@@ -236,6 +271,13 @@ export default function TelegramApp() {
     const rect = coinRef.current?.getBoundingClientRect();
     const x = rect && clientX !== undefined ? clientX - rect.left : (rect?.width ?? 180) / 2;
     const y = rect && clientY !== undefined ? clientY - rect.top : (rect?.height ?? 180) / 2;
+
+    const t = performance.now();
+    const gap = lastTapTimeRef.current ? Math.round((t - lastTapTimeRef.current) * 10) / 10 : -1;
+    lastTapTimeRef.current = t;
+    const touched = rect && clientX !== undefined && clientY !== undefined;
+    pendingSamplesRef.current.push([gap, touched ? Math.round(x * 10) / 10 : -1, touched ? Math.round(y * 10) / 10 : -1]);
+    pendingTrustedRef.current.push(trusted);
     const id = ++floatId.current;
     setFloats(f => [...f.slice(-24), { id, x, y, label: "+" + (used / 100).toFixed(2) }]);
     setTimeout(() => setFloats(f => f.filter(item => item.id !== id)), 900);
@@ -245,34 +287,52 @@ export default function TelegramApp() {
 
   function onCoinPointerDown(e: PointerEvent<HTMLButtonElement>) {
     e.preventDefault(); // every finger counts; no double-firing from click
-    registerTap(e.clientX, e.clientY);
+    registerTap(e.clientX, e.clientY, e.nativeEvent.isTrusted);
   }
   function onCoinKey(e: KeyboardEvent<HTMLButtonElement>) {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); registerTap(); }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) registerTap(undefined, undefined, e.nativeEvent.isTrusted); }
   }
 
-  /** After an ad closes, poll the server (the source of truth) until Monetag's confirmation lands. */
-  async function waitForAdCredit(lastAdBefore: string | null) {
-    for (const delay of [3000, 5000, 8000, 12000, 15000]) {
-      await new Promise(r => setTimeout(r, delay));
+  /**
+   * After an ad closes, tell the server, then keep asking until it decides. The server times the ad itself
+   * and also waits for Monetag's paid confirmation, which can arrive a few seconds after the ad closes.
+   */
+  async function finishAd(ymid: string, adFailed: boolean) {
+    type AdResult = { status: string; watchedSeconds: number | null; minSeconds: number };
+    let r: AdResult | null = null;
+    for (const delay of [0, 3000, 5000, 8000, 12000, 15000]) {
+      if (delay) await new Promise(res => setTimeout(res, delay));
       try {
-        const p: Player = await api("/api/telegram/auth", "POST");
-        noteAdLimit(p);
-        if (p.lastAdAt !== null && p.lastAdAt !== lastAdBefore) {
-          const leveledUp = playerRef.current ? p.level > playerRef.current.level : false;
-          setPlayer(p);
-          setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
-          setMessage(leveledUp
-            ? "🎉 Level up! You're now Level " + p.level + ": " + p.tapPower + " energy per tap, " + p.maxEnergy.toLocaleString() + " max energy."
-            : "⚡ Energy refilled! Tap the coin to collect your Gome.");
-          window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("success");
-          return;
-        }
-      } catch { /* network hiccup: keep waiting */ }
+        r = await api("/api/game/ad-finish", "POST", { ymid });
+      } catch { continue; /* network hiccup: try again */ }
+      if (r && r.status !== "waiting_postback" && r.status !== "open") break;
     }
-    setMessage(adLockedUntilRef.current > Date.now()
-      ? "You've reached the ad limit for now. Ads can refill energy again in " + formatDuration((adLockedUntilRef.current - Date.now()) / 1000) + "."
-      : "No reward was confirmed for that ad. Only fully watched, paid ads refill energy. Please try another.");
+    if (r?.status === "credited") {
+      const before = playerRef.current;
+      const p: Player = await api("/api/telegram/auth", "POST");
+      setPlayer(p);
+      noteAdLimit(p);
+      setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
+      setMessage(before && p.level > before.level
+        ? "🎉 Level up! You're now Level " + p.level + ": " + p.tapPower + " energy per tap, " + p.maxEnergy.toLocaleString() + " max energy."
+        : "⚡ Energy refilled! Tap the coin to collect your Gome.");
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("success");
+      return;
+    }
+    window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("warning");
+    if (r?.status === "too_short") {
+      setMessage(adFailed
+        ? "The ad didn't play, so there's no refill. Please try again."
+        : "You closed the ad too early" + (r.watchedSeconds !== null ? " (" + Math.floor(r.watchedSeconds) + "s)" : "") +
+          ". Watch the whole ad (at least " + r.minSeconds + "s) to refill your energy.");
+    } else if (r?.status === "limited") {
+      void refresh(true);
+      setMessage("You've reached the ad limit for now. Please try again later.");
+    } else if (r?.status === "daily_required") {
+      setMessage("Claim your daily energy first. It unlocks ads for the day.");
+    } else {
+      setMessage("No reward was confirmed for that ad. Only fully watched, paid ads refill energy. Please try another.");
+    }
   }
 
   async function watchAd() {
@@ -285,21 +345,28 @@ export default function TelegramApp() {
     if (!showAd) { setMessage("Ad service is still loading. Please try again in a moment."); return; }
     setBusy(true);
     setMessage("Loading ad...");
-    const lastAdBefore = player.lastAdAt;
     try {
       await flush(); // save taps first so the refill isn't overwritten on screen
-      const ymid = "gome_" + player.user.id + "_" + crypto.randomUUID().replace(/-/g, "");
-      const result = await showAd({ ymid, requestVar: "energy_refill_ad" });
-      if (result?.reward_event_type === "non_valued") {
-        setMessage("That ad wasn't a paid view, so there's no refill this time. Please try another.");
-      } else {
-        setMessage("Checking your reward...");
-        await waitForAdCredit(lastAdBefore);
+      // The server creates the ad reference and starts the watch timer.
+      let start: { ymid: string; minWatchSeconds: number };
+      try {
+        start = await api("/api/game/ad-start", "POST");
+      } catch (e) {
+        if (e instanceof ApiError && e.data.adRetryInSeconds) noteAdLimit({ adRetryInSeconds: Number(e.data.adRetryInSeconds) } as Player);
+        setMessage(e instanceof ApiError && e.status === 429 && adLockedUntilRef.current > Date.now()
+          ? "You've reached the ad limit for now. Ads can refill energy again in " + formatDuration((adLockedUntilRef.current - Date.now()) / 1000) + "."
+          : e instanceof Error ? e.message : "Could not start the ad.");
+        return;
       }
-    } catch {
-      // The ad may have been closed early or failed to load; the server still decides, so check once more.
+      let adFailed = false;
+      try {
+        // Resolves when the ad closes, including when the player closes it early; the server decides the reward.
+        await showAd({ ymid: start.ymid, requestVar: "energy_refill_ad" });
+      } catch {
+        adFailed = true; // failed to load, or closed in a way the ad service reports as an error
+      }
       setMessage("Checking your reward...");
-      await waitForAdCredit(lastAdBefore);
+      await finishAd(start.ymid, adFailed);
     } finally {
       setBusy(false);
     }
@@ -428,7 +495,7 @@ export default function TelegramApp() {
 
           <p className="game-message" role="status">{message}</p>
           <div className="game-actions">
-            <button className="ad-button" onClick={watchAd} disabled={!player?.dailyClaimed || busy} title={!player?.dailyClaimed ? "Claim your daily energy first" : "Watch a rewarded ad to refill your energy"}>▶ Watch ad · Refill energy <small>{!player?.dailyClaimed ? "CLAIM DAILY ENERGY FIRST" : "COUNTS TOWARD NEXT LEVEL"}</small></button>
+            <button className="ad-button" onClick={watchAd} disabled={!player?.dailyClaimed || busy} title={!player?.dailyClaimed ? "Claim your daily energy first" : "Watch a rewarded ad to refill your energy"}>▶ Watch ad · Refill energy <small>{!player?.dailyClaimed ? "CLAIM DAILY ENERGY FIRST" : "WATCH TO THE END · COUNTS TOWARD NEXT LEVEL"}</small></button>
             <button className="wide" onClick={daily} disabled={!player || busy || player.dailyClaimed}>🎁 {player?.dailyClaimed ? "Daily claimed" : "Daily full energy"}</button>
           </div>
         </section>

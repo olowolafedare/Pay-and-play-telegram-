@@ -92,6 +92,70 @@ export function adLimits() {
   };
 }
 
+/**
+ * Ad watch-time rule. Monetag reports a paid ("valued") impression as soon as the ad is shown, even if the
+ * player closes it after one second. So the server times each ad itself: it starts the clock when the app asks
+ * for an ad (/api/game/ad-start) and stops it when the ad closes (/api/game/ad-finish). Only ads that stayed
+ * open at least this long refill energy. The time includes the 1-3 s the ad takes to load.
+ * Tune in Cloudflare with AD_MIN_WATCH_SECONDS (see admin_ad_sessions to check how long real ads last).
+ */
+export function adWatchConfig() {
+  return {
+    minWatchSeconds: envInt("AD_MIN_WATCH_SECONDS", 15, 3, 120),
+    /** A player can't ask for a new ad more often than this (stops scripts opening many ads at once). */
+    minSecondsBetweenStarts: 5,
+  };
+}
+
+/**
+ * Auto-clicker detection. The app sends, for every tap, the milliseconds since the previous tap and where on the
+ * coin the finger landed. Human fingers are irregular: the gap between taps varies a lot and no two taps land on
+ * exactly the same spot. Auto-clicker apps tap the same pixel at the same rhythm.
+ */
+export function antiBotConfig() {
+  return {
+    /** Don't judge until a batch has at least this many taps. */
+    minSamples: envInt("BOT_MIN_SAMPLES", 25, 10, 300),
+    /** Rhythm too regular: spread of the gaps between taps (std dev / mean) below this is a machine. Humans are ~0.2-0.5. */
+    minRhythmVariation: envInt("BOT_MIN_RHYTHM_VARIATION_PCT", 8, 1, 50) / 100,
+    /** Same spot: if taps land on this few distinct spots (3 px grid) it's a machine. */
+    maxDistinctSpots: envInt("BOT_MAX_DISTINCT_SPOTS", 3, 1, 50),
+    /** Suspicious batches within an hour before tapping is locked. */
+    flagsBeforeLock: envInt("BOT_FLAGS_BEFORE_LOCK", 3, 1, 100),
+    /** How long the player is suspended from tapping after that. Never more than 12 hours: nobody is banned for good. */
+    lockMinutes: envInt("BOT_LOCK_MINUTES", 12 * 60, 1, 12 * 60),
+  };
+}
+
+/** One tap as sent by the app: [ms since previous tap (-1 = first/unknown), x, y] (x/y = -1 for keyboard taps). */
+export type TapSample = [number, number, number];
+
+export type TapVerdict = { robotic: false } | { robotic: true; reason: "untrusted_events" | "machine_rhythm" | "same_spot"; detail: Record<string, number> };
+
+export function analyzeTaps(samples: TapSample[], untrusted: number, cfg = antiBotConfig()): TapVerdict {
+  // Taps made by a script inside the page (not a real finger) are marked untrusted by the browser.
+  if (untrusted > 0) return { robotic: true, reason: "untrusted_events", detail: { untrusted } };
+  if (samples.length < cfg.minSamples) return { robotic: false };
+
+  // Gaps between taps, ignoring pauses (> 1.5 s) where the player stopped and started again.
+  const gaps = samples.map(s => s[0]).filter(g => g > 0 && g <= 1500);
+  if (gaps.length >= cfg.minSamples - 5) {
+    const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+    const sd = Math.sqrt(gaps.reduce((a, g) => a + (g - mean) ** 2, 0) / gaps.length);
+    const variation = mean > 0 ? sd / mean : 0;
+    if (variation < cfg.minRhythmVariation) {
+      return { robotic: true, reason: "machine_rhythm", detail: { variation: Math.round(variation * 1000) / 1000, meanGapMs: Math.round(mean), taps: samples.length } };
+    }
+  }
+
+  const touches = samples.filter(s => s[1] >= 0 && s[2] >= 0);
+  if (touches.length >= cfg.minSamples) {
+    const spots = new Set(touches.map(s => Math.round(s[1] / 3) + ":" + Math.round(s[2] / 3))).size;
+    if (spots <= cfg.maxDistinctSpots) return { robotic: true, reason: "same_spot", detail: { spots, taps: touches.length } };
+  }
+  return { robotic: false };
+}
+
 /** Energy slowly refills by itself: an empty bar becomes full again in this many hours (any level). */
 export const ENERGY_REFILL_HOURS = 6;
 export const ENERGY_REFILL_SECONDS = ENERGY_REFILL_HOURS * 3600;

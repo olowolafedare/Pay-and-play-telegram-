@@ -1,5 +1,5 @@
 import type { ClientBase } from "pg";
-import { adLimits, levelInfo, REFERRAL_BONUS_CENTS } from "@/lib/game";
+import { adLimits, adWatchConfig, levelInfo, REFERRAL_BONUS_CENTS } from "@/lib/game";
 
 export type AdLimitStatus = {
   /** True when the player has used up their ads for this hour or today. */
@@ -109,4 +109,63 @@ async function payPendingReferral(c: ClientBase, referredUserId: number | string
     [REFERRAL_BONUS_CENTS, referrerId]
   );
   return true;
+}
+
+export type AdSessionStatus =
+  | "open"            // ad still showing (or the app hasn't reported it closed yet)
+  | "waiting_postback" // closed after a long enough watch; waiting for Monetag's paid confirmation
+  | "credited"        // energy refilled
+  | "too_short"       // closed before AD_MIN_WATCH_SECONDS: no refill
+  | "limited"         // hourly/daily ad limit reached: no refill
+  | "daily_required"  // daily energy not claimed today: no refill
+  | "not_found";
+
+/**
+ * Decide an ad session once we know enough. Called by both /api/game/ad-finish (the app says the ad closed)
+ * and the Monetag postback (Monetag says the impression was paid), because either can arrive first.
+ * A refill needs BOTH: a paid impression AND the ad open for at least AD_MIN_WATCH_SECONDS.
+ * Must run inside a transaction. Locks the session row so the two callers can't both credit it.
+ */
+export async function settleAdSession(c: ClientBase, ymid: string): Promise<{ status: AdSessionStatus; watchedSeconds: number | null; minSeconds: number; energy?: number; level?: number; referralPaid?: boolean }> {
+  const { minWatchSeconds } = adWatchConfig();
+  const r = await c.query(
+    `SELECT user_id, status, valued, estimated_price, closed_at IS NOT NULL AS closed,
+            EXTRACT(EPOCH FROM (closed_at - started_at))::float8 AS watched
+       FROM ad_sessions WHERE ymid = $1 FOR UPDATE`,
+    [ymid]
+  );
+  if (!r.rowCount) return { status: "not_found", watchedSeconds: null, minSeconds: minWatchSeconds };
+  const s = r.rows[0];
+  const watched = s.closed ? Math.round(Number(s.watched) * 10) / 10 : null;
+  const out = (status: AdSessionStatus, extra = {}) => ({ status, watchedSeconds: watched, minSeconds: minWatchSeconds, ...extra });
+  const setStatus = (status: AdSessionStatus) =>
+    c.query("UPDATE ad_sessions SET status = $2, settled_at = NOW() WHERE ymid = $1", [ymid, status]);
+
+  // Already decided (credited, too short, ...): just report it.
+  if (s.status !== "open") return out(s.status);
+  if (!s.closed) return out("open");
+  if (watched !== null && watched < minWatchSeconds) {
+    await setStatus("too_short");
+    return out("too_short");
+  }
+  if (s.valued !== true) return out("waiting_postback");
+
+  const claim = await c.query("SELECT 1 FROM daily_reward_claims WHERE user_id = $1 AND claim_date = CURRENT_DATE", [s.user_id]);
+  if (!claim.rowCount) {
+    await setStatus("daily_required");
+    return out("daily_required");
+  }
+
+  const price = s.estimated_price === null ? null : Number(s.estimated_price);
+  const result = await creditAdView(c, s.user_id, ymid, {
+    estimatedPrice: Number.isFinite(price) ? price : null,
+    metadata: { provider: "monetag", watchedSeconds: watched },
+  });
+  if (result.status === "limited") {
+    await setStatus("limited");
+    return out("limited");
+  }
+  await setStatus("credited");
+  if (result.status === "duplicate") return out("credited");
+  return out("credited", { energy: result.energy, level: result.level, referralPaid: result.referralPaid });
 }

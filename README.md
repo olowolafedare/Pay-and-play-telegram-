@@ -36,6 +36,23 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
 - Every confirmed ad is stored in `rewarded_ad_events` with Monetag's `estimated_price`, so total ad revenue
   can be added up, e.g. `SELECT SUM(estimated_price), COUNT(*) FROM rewarded_ad_events;`
 
+## Anti-cheat
+- **Ads must be watched.** Monetag marks an ad as paid ("valued") as soon as it appears, even if the player
+  closes it after one second. So the server times every ad itself: the app asks `/api/game/ad-start` for an ad
+  reference (this starts the clock) and calls `/api/game/ad-finish` when the ad closes (this stops it).
+  Energy is refilled only when Monetag confirms a paid impression **and** the ad stayed open at least
+  `AD_MIN_WATCH_SECONDS` (default 15, includes loading time). Ads closed earlier show
+  "You closed the ad too early" and refill nothing. Made-up ad references are never rewarded.
+- **Auto-clickers.** For every tap the app sends the time since the previous tap and where the finger landed.
+  A batch is rejected (no Gome, no energy spent) if the taps have a machine-perfect rhythm, all land on the
+  same few pixels, or were made by a script instead of a real finger. After 3 such batches in an hour, tapping
+  the player is **suspended from tapping for 12 hours** (never longer; nobody is banned). Tune with the `BOT_*` variables below.
+- **Admin views** (run `db/migrations/006_anti_cheat.sql`):
+  `admin_cheat_watch` (suspected cheaters, worst first), `admin_ad_sessions` (every ad: seconds watched,
+  paid or not, result), `admin_ad_revenue_daily` (per day: ads, early closes, Monetag's estimated revenue, Gome paid out).
+- **Remove a suspension early:** in Neon > SQL Editor run `SELECT admin_remove_suspension(<telegram_id>);`
+  (the Telegram ID is in `admin_cheat_watch`). It also clears that player's strikes from the last hour.
+
 ## Pages
 The app has a bottom menu: **Play** (tap, energy, ads, daily), **Friends** (invite + referral list),
 **Tasks** (Join our channel) and **Top** (leaderboard, top 20).
@@ -72,6 +89,9 @@ See `.env.example`.
 - `TELEGRAM_CHANNEL`: optional, your public channel, e.g. `@gomecoin`, for the Join channel task.
 - `GAME_MAX_TAPS_PER_SECOND` (default 15), `GAME_TAP_BURST` (default 30): optional anti-cheat tuning.
 - `ADS_MAX_PER_HOUR` (default 20), `ADS_MAX_PER_DAY` (default 100): optional limits on rewarded ads per player.
+- `AD_MIN_WATCH_SECONDS` (default 15): how long an ad must stay open to refill energy.
+- `BOT_FLAGS_BEFORE_LOCK` (default 3), `BOT_LOCK_MINUTES` (default 720 = 12 hours, maximum 720): auto-clicker strikes per hour before a player is suspended, and for how long.
+- `BOT_MIN_RHYTHM_VARIATION_PCT` (default 8), `BOT_MAX_DISTINCT_SPOTS` (default 3), `BOT_MIN_SAMPLES` (default 25): auto-clicker detection sensitivity.
 
 ## Go-live steps
 1. **Database:** create a Neon project, open its SQL editor and run `db/schema.sql`.
