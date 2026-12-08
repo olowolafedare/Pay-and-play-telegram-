@@ -62,6 +62,7 @@ export async function POST(req: Request) {
       // Time of the last credited ad: lets the app notice a new refill without revealing how many ads were watched.
       const lastAd = await client.query("SELECT MAX(created_at)::text AS at FROM rewarded_ad_events WHERE user_id = $1", [account.id]);
       const adLimit = await adLimitStatus(client, account.id);
+      const tasks = await client.query("SELECT task_key FROM task_claims WHERE user_id = $1", [account.id]);
       await client.query("COMMIT");
 
       const info = levelInfo(Number(wallet.rows[0].ads_watched));
@@ -89,6 +90,8 @@ export async function POST(req: Request) {
         referralCode: "ref_" + account.telegram_id,
         /** "Join our channel" link (no reward). url is null until TELEGRAM_CHANNEL is set (app shows "Coming soon"). */
         channel: { url: channelUrl() },
+        /** Tasks this player has already done (their buttons show greyed out as "Done ✓"). */
+        tasksDone: tasks.rows.map(r => String(r.task_key)),
       });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});

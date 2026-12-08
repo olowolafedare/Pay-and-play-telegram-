@@ -36,3 +36,8 @@ with "Please close and reopen the game to update it" and their ads don't refill.
 - `app/api/telegram/auth/route.ts` – sends `tapLockedSeconds`
 - `app/telegram-app.tsx` – new ad flow, sends per-tap samples, shows "closed too early" and lock messages
 - `db/schema.sql`, `db/reset_for_launch.sql`, `README.md`
+
+## Tasks: done tasks are greyed out
+- After a player taps **Join** on "Join our Telegram channel", the task card turns grey and the button shows **Done ✓**.
+  It is saved in `task_claims` (no Gome is paid), so it stays done when they reopen the game.
+- New file `app/api/game/task/route.ts`; `app/api/telegram/auth/route.ts` now sends `tasksDone`. No database change needed.

@@ -40,6 +40,8 @@ type Player = {
   referralCode: string;
   /** "Join our channel" link. url is null until the channel is set up ("Coming soon"). */
   channel?: { url: string | null };
+  /** Tasks this player has already done, e.g. ["join_channel"]. */
+  tasksDone?: string[];
 };
 type Tab = "play" | "friends" | "tasks" | "top";
 type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string; pending?: boolean };
@@ -414,6 +416,11 @@ export default function TelegramApp() {
     const w = window.Telegram?.WebApp;
     if (w?.openTelegramLink) w.openTelegramLink(url);
     else window.open(url, "_blank");
+    // Grey the button out straight away, and save it so it stays done next time the game opens.
+    setPlayer(p => (p ? { ...p, tasksDone: [...new Set([...(p.tasksDone ?? []), "join_channel"])] } : p));
+    void api("/api/game/task", "POST", { taskKey: "join_channel" })
+      .then(d => setPlayer(p => (p ? { ...p, tasksDone: d.tasksDone } : p)))
+      .catch(() => undefined);
   }
 
   function invite() {
@@ -439,6 +446,7 @@ export default function TelegramApp() {
   const refillIn = player ? secondsUntilFull(energy, maxEnergy) : 0;
 
   const ch = player?.channel;
+  const channelDone = !!player?.tasksDone?.includes("join_channel");
   const tabs: { key: Tab; icon: string; label: string }[] = [
     { key: "play", icon: "🪙", label: "Play" },
     { key: "friends", icon: "👥", label: "Friends" },
@@ -531,7 +539,7 @@ export default function TelegramApp() {
           <span className="eyebrow">COMMUNITY</span>
           <h2>Tasks</h2>
           <p className="page-intro">Stay connected with Gome.</p>
-          <div className="task-card">
+          <div className={"task-card" + (channelDone ? " is-done" : "")}>
             <div className="task-icon">📢</div>
             <div className="task-body">
               <strong>Join our Telegram channel</strong>
@@ -539,6 +547,7 @@ export default function TelegramApp() {
             </div>
             <div className="task-action">
               {!ch?.url ? <span className="task-soon">Coming soon</span>
+                : channelDone ? <button className="is-done" disabled aria-label="Task done">Done ✓</button>
                 : <button onClick={openChannel}>Join</button>}
             </div>
           </div>
