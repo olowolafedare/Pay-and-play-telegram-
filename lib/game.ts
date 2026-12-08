@@ -80,6 +80,18 @@ export function applyTaps(requested: number, energy: number, tapPower: number, s
   return { tapsUsed, energyUsed, gomeCentsEarned: energyUsed };
 }
 
+/**
+ * Anti-spam limits for rewarded ads. Ads past a limit still show, but give no refill and don't count
+ * toward levels, so nobody can farm levels with a script that replays ads back to back.
+ * Change them in Cloudflare (Worker > Settings > Variables and Secrets) without touching the code.
+ */
+export function adLimits() {
+  return {
+    maxPerHour: envInt("ADS_MAX_PER_HOUR", 20, 1, 1000),
+    maxPerDay: envInt("ADS_MAX_PER_DAY", 100, 1, 10000),
+  };
+}
+
 /** Energy slowly refills by itself: an empty bar becomes full again in this many hours (any level). */
 export const ENERGY_REFILL_HOURS = 6;
 export const ENERGY_REFILL_SECONDS = ENERGY_REFILL_HOURS * 3600;

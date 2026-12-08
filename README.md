@@ -25,8 +25,12 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
 | Gome per full bar | 10 | 10 | 12 | 14 | 16 | 18 | 21 | 24 | 27 | 30 |
 
 - **Players see their own referrals:** tap "My referrals" under the Invite button for the list of friends who joined.
-- **Referral:** +10 Gome to the inviter when a brand-new player first opens the game through their link
-  (no self-invites; each player can only be referred once).
+- **Referral:** +10 Gome to the inviter once a brand-new player who joined through their link has their
+  **first paid ad confirmed by Monetag**. Until then the friend shows as "Pending". This stops fake or
+  throwaway accounts from farming referral Gome (no self-invites; each player can only be referred once).
+- **Ad limits (anti-spam):** at most `ADS_MAX_PER_HOUR` (default 20) and `ADS_MAX_PER_DAY` (default 100)
+  ads per player refill energy and count toward levels. Past a limit the app tells the player when ads unlock
+  again, and any extra postback is logged as `ad_limit_hour` / `ad_limit_day` and not rewarded.
 - Rules live in `lib/game.ts` (level table, conversion, referral bonus).
 - Balances are stored in hundredths of a Gome in `rewards_wallets.points` (1234 = 12.34 Gome).
 - Every confirmed ad is stored in `rewarded_ad_events` with Monetag's `estimated_price`, so total ad revenue
@@ -67,6 +71,7 @@ See `.env.example`.
 - `REWARDED_AD_WEBHOOK_SECRET`: optional, for a non-Monetag ad provider.
 - `TELEGRAM_CHANNEL`: optional, your public channel, e.g. `@gomecoin`, for the Join channel task.
 - `GAME_MAX_TAPS_PER_SECOND` (default 15), `GAME_TAP_BURST` (default 30): optional anti-cheat tuning.
+- `ADS_MAX_PER_HOUR` (default 20), `ADS_MAX_PER_DAY` (default 100): optional limits on rewarded ads per player.
 
 ## Go-live steps
 1. **Database:** create a Neon project, open its SQL editor and run `db/schema.sql`.

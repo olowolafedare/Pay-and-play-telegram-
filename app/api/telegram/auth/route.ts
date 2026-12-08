@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInitData, verifyTelegramInitData } from "@/lib/telegram";
-import { levelInfo, REFERRAL_BONUS_CENTS, regenEnergy, secondsUntilFull } from "@/lib/game";
+import { levelInfo, regenEnergy, secondsUntilFull } from "@/lib/game";
+import { adLimitStatus } from "@/lib/ads";
 import { requestCountry } from "@/lib/country";
 import { channelUrl } from "@/lib/channel";
 
@@ -39,24 +40,15 @@ export async function POST(req: Request) {
       // New wallets start with full Level 1 energy (column default 1000).
       await client.query("INSERT INTO rewards_wallets (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", [account.id]);
 
-      // Referral: 10 Gome to the inviter, only when this player is brand new and has never been referred before.
+      // Referral: recorded now as 'registered' (pending). The inviter's 10 Gome is paid only when this
+      // friend's first paid ad is confirmed by Monetag (see lib/ads.ts), so fake accounts earn nothing.
+      // Only for brand-new players who have never been referred before; no self-invites.
       if (referrerDbId && account.inserted === true) {
-        const ref = await client.query(
-          `INSERT INTO referrals (referrer_user_id, referred_user_id, status, bonus_awarded, qualified_at)
-           VALUES ($1, $2, 'qualified', $3, NOW()) ON CONFLICT (referred_user_id) DO NOTHING RETURNING id`,
-          [referrerDbId, account.id, REFERRAL_BONUS_CENTS]
+        await client.query(
+          `INSERT INTO referrals (referrer_user_id, referred_user_id, status, bonus_awarded)
+           VALUES ($1, $2, 'registered', 0) ON CONFLICT (referred_user_id) DO NOTHING`,
+          [referrerDbId, account.id]
         );
-        if (ref.rowCount) {
-          await client.query(
-            "UPDATE rewards_wallets SET points = points + $1, lifetime_earned = lifetime_earned + $1, updated_at = NOW() WHERE user_id = $2",
-            [REFERRAL_BONUS_CENTS, referrerDbId]
-          );
-          await client.query(
-            `INSERT INTO rewards_transactions(user_id, type, points, idempotency_key, metadata)
-             VALUES($1, 'referral_bonus', $2, $3, $4) ON CONFLICT (idempotency_key) DO NOTHING`,
-            [referrerDbId, REFERRAL_BONUS_CENTS, "referral:" + account.id, JSON.stringify({ referredUserId: String(account.id) })]
-          );
-        }
       }
 
       const wallet = await client.query(
@@ -67,6 +59,7 @@ export async function POST(req: Request) {
       const invited = await client.query("SELECT COUNT(*)::int AS n FROM referrals WHERE referrer_user_id = $1", [account.id]);
       // Time of the last credited ad: lets the app notice a new refill without revealing how many ads were watched.
       const lastAd = await client.query("SELECT MAX(created_at)::text AS at FROM rewarded_ad_events WHERE user_id = $1", [account.id]);
+      const adLimit = await adLimitStatus(client, account.id);
       await client.query("COMMIT");
 
       const info = levelInfo(Number(wallet.rows[0].ads_watched));
@@ -84,6 +77,8 @@ export async function POST(req: Request) {
         // The ad count and level thresholds are admin-only and never sent to the phone.
         atMaxLevel: info.nextLevelAds === null,
         lastAdAt: lastAd.rows[0]?.at ?? null,
+        /** Seconds until ads can refill energy again (0 = ads available now). The ad count itself stays hidden. */
+        adRetryInSeconds: adLimit.retryInSeconds,
         levelProgress: info.levelProgress,
         dailyClaimed: dailyClaim.rows.length > 0,
         friendsInvited: Number(invited.rows[0].n),
@@ -92,7 +87,7 @@ export async function POST(req: Request) {
         channel: { url: channelUrl() },
       });
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       throw error;
     } finally {
       client.release();

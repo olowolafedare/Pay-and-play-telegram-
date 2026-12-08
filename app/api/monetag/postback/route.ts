@@ -76,14 +76,23 @@ async function handle(params: URLSearchParams): Promise<Result> {
       estimatedPrice: Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : null,
       metadata: { provider: "monetag", zoneId, eventType, rewardType },
     });
-    if (result.duplicate) {
+    if (result.status === "duplicate") {
       await client.query("ROLLBACK");
       return { status: 200, outcome: "duplicate", body: { ok: true, duplicate: true } };
     }
+    if (result.status === "limited") {
+      // Answer 200 so Monetag doesn't keep retrying; the view just isn't rewarded.
+      await client.query("ROLLBACK");
+      return { status: 200, outcome: "ad_limit_" + result.reason, body: { ok: true, awarded: 0, reason: "ad_limit_" + result.reason } };
+    }
     await client.query("COMMIT");
-    return { status: 200, outcome: "credited", body: { ok: true, energy: result.energy, level: result.level, adsWatched: result.adsWatched } };
+    return {
+      status: 200,
+      outcome: result.referralPaid ? "credited_referral_paid" : "credited",
+      body: { ok: true, energy: result.energy, level: result.level, adsWatched: result.adsWatched },
+    };
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     return { status: 500, outcome: "server_error:" + (e instanceof Error ? e.message.slice(0, 120) : "unknown"), body: { error: "Unable to process reward." } };
   } finally {
     client.release();

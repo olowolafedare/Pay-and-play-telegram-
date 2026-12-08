@@ -30,6 +30,8 @@ type Player = {
   atMaxLevel: boolean;
   /** When the last ad refill was credited (used only to detect a new refill). */
   lastAdAt: string | null;
+  /** Seconds until ads can refill energy again (0 = available now). Anti-spam limit set on the server. */
+  adRetryInSeconds?: number;
   levelProgress: number;
   dailyClaimed: boolean;
   friendsInvited: number;
@@ -38,7 +40,7 @@ type Player = {
   channel?: { url: string | null };
 };
 type Tab = "play" | "friends" | "tasks" | "top";
-type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string };
+type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string; pending?: boolean };
 type Leader = { rank: number; name: string; gomeCents: number };
 type Float = { id: number; x: number; y: number; label: string };
 type Batch = { taps: number; used: number; batchId: string };
@@ -87,6 +89,12 @@ export default function TelegramApp() {
   // Slow self-refill shown on screen between server updates (the server still decides the real amount).
   const regenAccRef = useRef(0);
   const regenTickRef = useRef(Date.now());
+  // When the server's hourly/daily ad limit lifts (ms timestamp). Stops players watching an ad that can't refill.
+  const adLockedUntilRef = useRef(0);
+  const noteAdLimit = (p: Player) => {
+    const s = Math.max(0, Number(p.adRetryInSeconds) || 0);
+    adLockedUntilRef.current = s > 0 ? Date.now() + s * 1000 : 0;
+  };
 
   useEffect(() => { playerRef.current = player; }, [player]);
 
@@ -114,6 +122,7 @@ export default function TelegramApp() {
       const before = playerRef.current;
       const p: Player = await api("/api/telegram/auth", "POST");
       setPlayer(p);
+      noteAdLimit(p);
       setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
       const l = await api("/api/leaderboard");
       setLeaders(l.leaderboard);
@@ -248,6 +257,7 @@ export default function TelegramApp() {
       await new Promise(r => setTimeout(r, delay));
       try {
         const p: Player = await api("/api/telegram/auth", "POST");
+        noteAdLimit(p);
         if (p.lastAdAt !== null && p.lastAdAt !== lastAdBefore) {
           const leveledUp = playerRef.current ? p.level > playerRef.current.level : false;
           setPlayer(p);
@@ -260,12 +270,18 @@ export default function TelegramApp() {
         }
       } catch { /* network hiccup: keep waiting */ }
     }
-    setMessage("No reward was confirmed for that ad. Only fully watched, paid ads refill energy. Please try another.");
+    setMessage(adLockedUntilRef.current > Date.now()
+      ? "You've reached the ad limit for now. Ads can refill energy again in " + formatDuration((adLockedUntilRef.current - Date.now()) / 1000) + "."
+      : "No reward was confirmed for that ad. Only fully watched, paid ads refill energy. Please try another.");
   }
 
   async function watchAd() {
     if (!player || !player.dailyClaimed || busy) return;
     const showAd = window.show_12342383;
+    if (adLockedUntilRef.current > Date.now()) {
+      setMessage("You've reached the ad limit for now. Ads can refill energy again in " + formatDuration((adLockedUntilRef.current - Date.now()) / 1000) + ".");
+      return;
+    }
     if (!showAd) { setMessage("Ad service is still loading. Please try again in a moment."); return; }
     setBusy(true);
     setMessage("Loading ad...");
@@ -422,7 +438,7 @@ export default function TelegramApp() {
         <section className="page">
           <span className="eyebrow">INVITE & EARN</span>
           <h2>Friends</h2>
-          <p className="page-intro">Get <b>+10 Gome</b> for every new friend who opens the game through your link.</p>
+          <p className="page-intro">Get <b>+10 Gome</b> for every new friend who joins through your link and watches their first ad.</p>
           <button className="primary-button" onClick={invite} disabled={!player}>↗ Invite friends</button>
           {taskMsg ? <p className="game-message" role="status">{taskMsg}</p> : null}
           <div className="refs-card">
@@ -434,7 +450,7 @@ export default function TelegramApp() {
                     <div className="refs-row" key={i}>
                       <span>{r.name}{r.username ? <small> @{r.username}</small> : null}</span>
                       <small>{new Date(r.joinedAt).toLocaleDateString()}</small>
-                      <b>{r.bonusCents > 0 ? "+" + formatGome(r.bonusCents) : ""}</b>
+                      <b>{r.bonusCents > 0 ? "+" + formatGome(r.bonusCents) : r.pending ? "Pending" : ""}</b>
                     </div>
                   ))}
                   {refs.total > refs.referrals.length ? <p className="refs-empty">Showing your newest {refs.referrals.length}.</p> : null}

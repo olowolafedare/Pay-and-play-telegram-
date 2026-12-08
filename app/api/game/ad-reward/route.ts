@@ -44,16 +44,21 @@ export async function POST(req: Request) {
       estimatedPrice: Number.isFinite(price) && price >= 0 ? price : null,
       metadata: { provider: "generic" },
     });
-    if (result.duplicate) {
+    if (result.status === "duplicate") {
       await client.query("ROLLBACK");
       return NextResponse.json({ ok: true, duplicate: true });
+    }
+    if (result.status === "limited") {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ ok: true, awarded: 0, reason: "ad_limit_" + result.reason });
     }
     await client.query("COMMIT");
     return NextResponse.json({ ok: true, energy: result.energy, level: result.level, adsWatched: result.adsWatched });
   } catch (error) {
-    await client.query("ROLLBACK");
-    const message = error instanceof Error ? error.message : "Reward callback failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    await client.query("ROLLBACK").catch(() => {});
+    // Log the real error for you; don't send database details back to the caller.
+    console.error("[ad-reward] " + (error instanceof Error ? error.message : String(error)));
+    return NextResponse.json({ error: "Reward callback failed." }, { status: 500 });
   } finally {
     client.release();
   }
