@@ -47,7 +47,9 @@ class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
-const FLUSH_INTERVAL_MS = 1000;
+// Send queued taps every 3 seconds (was 1s). Taps still show instantly on screen; this just cuts
+// server requests by about two-thirds. The server's anti-cheat cap (15 taps/s + burst) still allows this.
+const FLUSH_INTERVAL_MS = 3000;
 const MAX_BATCH = 300;
 /** "5h 12m", "12m", or "<1m". */
 const formatDuration = (sec: number) => {

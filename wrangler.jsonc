@@ -21,9 +21,13 @@
     "enabled": true
   }
 
-  // OPTIONAL (faster database): create a Hyperdrive config for your Neon database with
-  //   npx wrangler hyperdrive create pay-and-play-db --connection-string="<your Neon URL>"
-  // then put a comma after the "observability" block above and uncomment this, using the id it prints:
+  // RECOMMENDED (faster database, less CPU per request): turn on Hyperdrive.
+  //   1. In Neon > Connect, turn OFF "Connection pooling" and copy the URL (host WITHOUT "-pooler").
+  //   2. Run:  npx wrangler hyperdrive create pay-and-play-db --connection-string="<that Neon URL>"
+  //   3. Put a comma after the closing } of "observability" above (so it reads  },  )
+  //   4. Remove the // from the 3 lines below and paste the id that step 2 printed.
+  // Leave this commented out until you have a real id: deploying with a fake id will fail.
+  // Without Hyperdrive the app still works; it just uses DATABASE_URL directly.
   // "hyperdrive": [
   //   { "binding": "HYPERDRIVE", "id": "<paste-id-here>" }
   // ]
