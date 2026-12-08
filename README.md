@@ -37,28 +37,8 @@ Next.js + TypeScript, Telegram Mini Apps signed initData verification, Neon Post
   can be added up, e.g. `SELECT SUM(estimated_price), COUNT(*) FROM rewarded_ad_events;`
 
 ## Pages
-The app has a bottom menu: **Play** (tap, energy, ads, daily), **Music** (Xedruo Music songs, tickets and beats), **Friends** (invite + referral list),
+The app has a bottom menu: **Play** (tap, energy, ads, daily), **Friends** (invite + referral list),
 **Tasks** (Join our channel) and **Top** (leaderboard, top 20).
-
-## Music tab (Xedruo Music)
-The **Music** tab shows songs released through Xedruo Music Distribution, with artwork, artist,
-producer and genre, and a player that keeps playing while you switch back to the game.
-It also has **Tickets** (upcoming events, searchable by artist, event or city) and **Beats** (with previews).
-Tapping an artist opens their page with their music, tickets and beats.
-
-- Only songs **approved by the Xedruo team in Preflight QC** appear, and only from their release date.
-- Buying a ticket or a beat opens the Xedruo Music website (Telegram's rules require Telegram Stars for
-  digital goods sold inside a Mini App, so payment happens on the website).
-- Pay and Play never connects to the distribution database. Its server reads the distribution app's
-  read-only feed with a shared key (`app/api/music/route.ts`, `lib/music.ts`). Players must be signed in
-  through Telegram, the same check the game uses.
-- Songs stream from the distribution app through Cloudflare's cache, with links that last 6–12 hours
-  (the tab refreshes them by itself).
-
-To turn it on, add two runtime **Secrets** in Cloudflare (Worker > Settings > Variables and Secrets) and deploy:
-- `MUSIC_API_URL`: the distribution app's address, e.g. `https://music.xedruo.com` (no trailing slash).
-- `MUSIC_FEED_KEY`: the same value as `PAYANDPLAY_FEED_KEY` in the distribution app.
-Until both are set, the tab says "Music is coming soon." The game is not affected either way.
 
 ## "Join our channel" link (no reward)
 - Until `TELEGRAM_CHANNEL` is set, the task shows **Coming soon**.
@@ -92,7 +72,6 @@ See `.env.example`.
 - `TELEGRAM_CHANNEL`: optional, your public channel, e.g. `@gomecoin`, for the Join channel task.
 - `GAME_MAX_TAPS_PER_SECOND` (default 15), `GAME_TAP_BURST` (default 30): optional anti-cheat tuning.
 - `ADS_MAX_PER_HOUR` (default 20), `ADS_MAX_PER_DAY` (default 100): optional limits on rewarded ads per player.
-- `MUSIC_API_URL`, `MUSIC_FEED_KEY`: turn on the Music tab (see "Music tab" above).
 
 ## Go-live steps
 1. **Database:** create a Neon project, open its SQL editor and run `db/schema.sql`.

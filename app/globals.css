@@ -88,39 +88,3 @@
 .tabbar button small{font-size:10px;font-weight:700;letter-spacing:.6px}
 .tabbar button.active{background:#1a2643;color:#eef1ff}
 .tabbar button.active span{filter:none;opacity:1}
-/* ── Music tab (Xedruo Music) ─────────────────────────────────────────── */
-.tabbar{grid-template-columns:repeat(5,1fr)}
-.music-sections{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 0 10px;padding:4px;border:1px solid #26324d;border-radius:12px;background:#0f1729}
-.music-sections button{border:0;border-radius:9px;background:none;color:#8795b5;padding:9px 0;font-weight:800;font-size:12px;cursor:pointer}
-.music-sections button.active{background:#1a2643;color:#eef1ff}
-.music-search{width:100%;box-sizing:border-box;margin:0 0 12px;padding:12px 14px;border:1px solid #35446d;border-radius:12px;background:#111a2d;color:#eef1ff;font-size:14px;outline:none}
-.music-search:focus{border-color:#647ec1}
-.music-artists{display:flex;gap:8px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}
-.music-artists button{flex:0 0 auto;border:1px solid #35446d;border-radius:999px;background:#17223b;color:#eef1ff;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer}
-.music-card{margin:0 0 10px;padding:12px;border:1px solid #35446d;border-radius:16px;background:#111a2d}
-.music-card-top{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center}
-.music-art{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#1a2643}
-.music-art-empty{display:grid;place-items:center;font-size:22px;color:#8795b5;background:#1a2643;border-radius:10px}
-.music-meta{display:flex;flex-direction:column;gap:3px;min-width:0}
-.music-meta strong{font-size:14px;color:#eef1ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.music-meta small{font-size:11px;color:#8f9dbd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.music-link{align-self:flex-start;border:0;background:none;padding:0;color:#9fb2ff;font-size:12px;font-weight:700;cursor:pointer;text-align:left}
-.music-play{width:42px;height:42px;border:0;border-radius:50%;background:linear-gradient(135deg,#f5d17c,#d99b3a);color:#3b2410;font-size:14px;font-weight:900;cursor:pointer}
-.music-tracks{margin-top:10px;border-top:1px solid #25314b}
-.music-track{display:grid;grid-template-columns:28px 1fr;gap:8px;width:100%;padding:10px 2px;border:0;border-bottom:1px solid #1f2a42;background:none;color:#cfd7ea;font-size:13px;text-align:left;cursor:pointer}
-.music-track span:first-child{color:#8795b5;font-weight:700}
-.music-track.active{color:#f5d17c}
-.music-track em{font-style:normal;font-size:9px;border:1px solid #8795b5;border-radius:3px;padding:0 3px;margin-left:6px;color:#8795b5}
-.music-buy{width:100%;margin-top:10px;min-height:42px;border:1px solid #647ec1;border-radius:10px;background:#1a2643;color:#eef1ff;font-weight:800;font-size:13px;cursor:pointer}
-.music-buy:disabled{opacity:.5}
-.music-more{margin-top:4px}
-.music-back{display:block;border:0;background:none;color:#9fb2ff;font-weight:700;padding:0 0 10px;cursor:pointer}
-.music-h3{font-size:13px;letter-spacing:1px;text-transform:uppercase;color:#9eaccb;margin:18px 0 8px}
-.music-player{position:fixed;left:0;right:0;bottom:calc(66px + env(safe-area-inset-bottom));z-index:19;display:grid;grid-template-columns:40px 1fr 34px 40px 34px;gap:8px;align-items:center;max-width:520px;margin:0 auto;padding:8px 12px;background:#121c33f7;border-top:1px solid #35446d;backdrop-filter:blur(10px)}
-.music-player img,.music-player .music-art-empty{width:40px;height:40px;border-radius:8px;object-fit:cover}
-.music-player-meta{display:flex;flex-direction:column;min-width:0}
-.music-player-meta strong{font-size:13px;color:#eef1ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.music-player-meta small{font-size:11px;color:#9eaccb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.music-player button{border:0;background:none;color:#eef1ff;font-size:15px;cursor:pointer;padding:6px 0}
-.music-player button:disabled{opacity:.35}
-body.has-music-player .game-shell.has-tabbar{padding-bottom:calc(150px + env(safe-area-inset-bottom))}

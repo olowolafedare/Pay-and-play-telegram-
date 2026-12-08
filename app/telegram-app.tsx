@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { ENERGY_REFILL_SECONDS, secondsUntilFull } from "@/lib/game";
-import MusicTab from "./music-tab";
 
 declare global {
   interface Window {
@@ -12,8 +11,6 @@ declare global {
         ready: () => void;
         expand: () => void;
         openTelegramLink?: (url: string) => void;
-        /** Opens a website (ticket and beat checkout) in the browser. */
-        openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
         HapticFeedback?: { impactOccurred: (style: "light" | "medium" | "heavy" | "rigid" | "soft") => void; notificationOccurred?: (type: "error" | "success" | "warning") => void };
       };
     };
@@ -42,7 +39,7 @@ type Player = {
   /** "Join our channel" link. url is null until the channel is set up ("Coming soon"). */
   channel?: { url: string | null };
 };
-type Tab = "play" | "music" | "friends" | "tasks" | "top";
+type Tab = "play" | "friends" | "tasks" | "top";
 type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string; pending?: boolean };
 type Leader = { rank: number; name: string; gomeCents: number };
 type Float = { id: number; x: number; y: number; label: string };
@@ -377,7 +374,6 @@ export default function TelegramApp() {
   const ch = player?.channel;
   const tabs: { key: Tab; icon: string; label: string }[] = [
     { key: "play", icon: "🪙", label: "Play" },
-    { key: "music", icon: "🎵", label: "Music" },
     { key: "friends", icon: "👥", label: "Friends" },
     { key: "tasks", icon: "✅", label: "Tasks" },
     { key: "top", icon: "🏆", label: "Top" },
@@ -489,9 +485,6 @@ export default function TelegramApp() {
           {leaders.length ? leaders.slice(0, 20).map(x => <div className="leader-row" key={x.rank}><span className="rank">{x.rank}</span><span>{x.name}</span><b>{formatGome(x.gomeCents)} GOME</b></div>) : <p className="leader-empty">Leaderboard appears when players join.</p>}
         </section>
       ) : null}
-
-      {/* Music tab (Xedruo Music). Always mounted so a song keeps playing on the other tabs. */}
-      <MusicTab initData={initData} visible={tab === "music"} />
 
       <nav className="tabbar" aria-label="Pages">
         {tabs.map(t => (

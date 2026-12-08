@@ -1,21 +1,15 @@
 # Pay and Play — December 2026 changes
 
-Adds a **Music** tab (songs, tickets, beats from Xedruo Music Distribution). The Gome game, balances, ads,
-referrals and database are unchanged. No database migration is needed.
+The **Music** tab has been removed for now (music will be added back in its proper place later).
+The Gome game, balances, ads, referrals and database are unchanged. No database migration is needed.
 
-## Before you deploy
-In Cloudflare (Worker → Settings → Variables and Secrets) add two Secrets, then deploy:
-- `MUSIC_API_URL` — the distribution app's address, e.g. `https://music.xedruo.com` (no trailing slash)
-- `MUSIC_FEED_KEY` — the same value as `PAYANDPLAY_FEED_KEY` in the distribution app
-
-Until both are set, the Music tab shows "Music is coming soon" and everything else works as before.
-
-## New files
-- `app/music-tab.tsx` — the Music tab (songs + player, artist pages, tickets, beats)
-- `app/api/music/route.ts` — checks the Telegram sign-in, then reads the distribution feed
-- `lib/music.ts` — talks to the distribution feed with the shared key (server only)
+## Removed files
+- `app/music-tab.tsx`, `app/api/music/route.ts`, `lib/music.ts`
 
 ## Changed files
-- `app/telegram-app.tsx` — four small additions: import, `openLink` type, "music" tab entry, `<MusicTab />`
-- `app/globals.css` — Music tab styles added at the end (tab bar now has 5 buttons)
-- `README.md` — Music tab section and the two new variables
+- `app/telegram-app.tsx` — Music tab entry and `<MusicTab />` removed (bottom menu is back to 4 buttons)
+- `app/globals.css` — Music tab styles removed
+- `README.md` — Music tab section and its variables removed
+
+## After you deploy
+You can delete the `MUSIC_API_URL` and `MUSIC_FEED_KEY` secrets in Cloudflare; nothing uses them any more.
