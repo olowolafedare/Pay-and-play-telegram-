@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
-import { ENERGY_REFILL_SECONDS, secondsUntilFull, type TapSample } from "@/lib/game";
+import { ENERGY_REFILL_SECONDS, secondsUntilFull } from "@/lib/game";
 
 declare global {
   interface Window {
@@ -33,8 +33,6 @@ type Player = {
   /** Seconds until ads can refill energy again (0 = available now). Anti-spam limit set on the server. */
   adRetryInSeconds?: number;
   levelProgress: number;
-  /** Seconds until tapping unlocks after the server detected an auto-clicker (0 = not locked). */
-  tapLockedSeconds?: number;
   dailyClaimed: boolean;
   friendsInvited: number;
   referralCode: string;
@@ -47,7 +45,7 @@ type Tab = "play" | "friends" | "tasks" | "top";
 type Referral = { name: string; username: string | null; bonusCents: number; joinedAt: string; pending?: boolean };
 type Leader = { rank: number; name: string; gomeCents: number };
 type Float = { id: number; x: number; y: number; label: string };
-type Batch = { taps: number; used: number; batchId: string; samples: TapSample[]; untrusted: number };
+type Batch = { taps: number; used: number; batchId: string };
 
 class ApiError extends Error {
   constructor(message: string, public status: number, public data: Record<string, unknown> = {}) { super(message); }
@@ -84,17 +82,6 @@ export default function TelegramApp() {
   const energyRef = useRef(0);
   const pendingTapsRef = useRef(0);
   const pendingUsedRef = useRef(0);
-  // One [ms since previous tap, x, y] per pending tap, plus whether each tap came from a real finger.
-  // The server uses these to spot auto-clicker apps (same spot, machine-perfect rhythm).
-  const pendingSamplesRef = useRef<TapSample[]>([]);
-  const pendingTrustedRef = useRef<boolean[]>([]);
-  const lastTapTimeRef = useRef(0);
-  // When the server's auto-clicker lock ends (ms timestamp).
-  const tapLockedUntilRef = useRef(0);
-  const noteTapLock = (seconds: unknown) => {
-    const s = Math.max(0, Number(seconds) || 0);
-    tapLockedUntilRef.current = s > 0 ? Date.now() + s * 1000 : 0;
-  };
   const inflightRef = useRef<Batch | null>(null);
   const sendingRef = useRef(false);
   const playerRef = useRef<Player | null>(null);
@@ -138,7 +125,6 @@ export default function TelegramApp() {
       const p: Player = await api("/api/telegram/auth", "POST");
       setPlayer(p);
       noteAdLimit(p);
-      noteTapLock(p.tapLockedSeconds);
       setServerEnergy(Math.max(0, p.energy - unconfirmedUsed()));
       const l = await api("/api/leaderboard");
       setLeaders(l.leaderboard);
@@ -163,32 +149,21 @@ export default function TelegramApp() {
       const share = taps === pendingTapsRef.current ? pendingUsedRef.current : Math.round(pendingUsedRef.current * (taps / pendingTapsRef.current));
       pendingTapsRef.current -= taps;
       pendingUsedRef.current -= share;
-      const samples = pendingSamplesRef.current.splice(0, taps);
-      const untrusted = pendingTrustedRef.current.splice(0, taps).filter(t => !t).length;
-      inflightRef.current = { taps, used: share, batchId: crypto.randomUUID(), samples, untrusted };
+      inflightRef.current = { taps, used: share, batchId: crypto.randomUUID() };
     }
     const batch = inflightRef.current;
     if (!batch) return;
     sendingRef.current = true;
     try {
-      const d = await api("/api/game/tap", "POST", { taps: batch.taps, batchId: batch.batchId, samples: batch.samples, untrusted: batch.untrusted }, keepalive);
+      const d = await api("/api/game/tap", "POST", { taps: batch.taps, batchId: batch.batchId }, keepalive);
       inflightRef.current = null;
       setPlayer(p => (p ? { ...p, gomeCents: d.gomeCents, maxEnergy: d.maxEnergy ?? p.maxEnergy, tapPower: d.tapPower ?? p.tapPower } : p));
       setServerEnergy(Math.max(0, Number(d.energy) - pendingUsedRef.current));
       if (!d.duplicate && d.energyUsed < batch.used) setMessage("Some taps weren't counted. Slow down a little.");
     } catch (e) {
       if (e instanceof ApiError) {
-        // The server rejected it (e.g. session expired, or auto-clicker detected): drop the batch instead of retrying forever.
+        // The server rejected it (e.g. session expired): drop the batch instead of retrying forever.
         inflightRef.current = null;
-        if (e.status === 422 || e.status === 423) {
-          // Auto-clicker: these taps weren't counted. If tapping is now locked, drop the unsent taps too.
-          noteTapLock(e.data.tapLockedSeconds);
-          if (tapLockedUntilRef.current > Date.now()) {
-            pendingTapsRef.current = 0; pendingUsedRef.current = 0;
-            pendingSamplesRef.current = []; pendingTrustedRef.current = [];
-          }
-          window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("error");
-        }
         // Put the energy bar back to what the server says (the rejected taps didn't spend any).
         if (typeof e.data.energy === "number") setServerEnergy(Math.max(0, e.data.energy - pendingUsedRef.current));
         setMessage(e.status === 401 ? "Session expired. Close and reopen the Mini App." : e.message);
@@ -241,17 +216,9 @@ export default function TelegramApp() {
     return () => clearInterval(t);
   }, []);
 
-  function registerTap(clientX?: number, clientY?: number, trusted = true) {
+  function registerTap(clientX?: number, clientY?: number) {
     const p = playerRef.current;
     if (!p) return;
-    if (tapLockedUntilRef.current > Date.now()) {
-      const now = Date.now();
-      if (now - lastEmptyWarn.current > 1500) {
-        lastEmptyWarn.current = now;
-        setMessage("Auto-clicker detected. You are suspended from tapping for " + formatDuration((tapLockedUntilRef.current - now) / 1000) + ". Only real taps earn Gome.");
-      }
-      return;
-    }
     if (energyRef.current < 1) {
       const now = Date.now();
       if (now - lastEmptyWarn.current > 1500) {
@@ -273,13 +240,6 @@ export default function TelegramApp() {
     const rect = coinRef.current?.getBoundingClientRect();
     const x = rect && clientX !== undefined ? clientX - rect.left : (rect?.width ?? 180) / 2;
     const y = rect && clientY !== undefined ? clientY - rect.top : (rect?.height ?? 180) / 2;
-
-    const t = performance.now();
-    const gap = lastTapTimeRef.current ? Math.round((t - lastTapTimeRef.current) * 10) / 10 : -1;
-    lastTapTimeRef.current = t;
-    const touched = rect && clientX !== undefined && clientY !== undefined;
-    pendingSamplesRef.current.push([gap, touched ? Math.round(x * 10) / 10 : -1, touched ? Math.round(y * 10) / 10 : -1]);
-    pendingTrustedRef.current.push(trusted);
     const id = ++floatId.current;
     setFloats(f => [...f.slice(-24), { id, x, y, label: "+" + (used / 100).toFixed(2) }]);
     setTimeout(() => setFloats(f => f.filter(item => item.id !== id)), 900);
@@ -289,10 +249,10 @@ export default function TelegramApp() {
 
   function onCoinPointerDown(e: PointerEvent<HTMLButtonElement>) {
     e.preventDefault(); // every finger counts; no double-firing from click
-    registerTap(e.clientX, e.clientY, e.nativeEvent.isTrusted);
+    registerTap(e.clientX, e.clientY);
   }
   function onCoinKey(e: KeyboardEvent<HTMLButtonElement>) {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) registerTap(undefined, undefined, e.nativeEvent.isTrusted); }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) registerTap(); }
   }
 
   /**

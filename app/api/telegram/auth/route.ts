@@ -52,8 +52,7 @@ export async function POST(req: Request) {
       }
 
       const wallet = await client.query(
-        `SELECT points, ads_watched, energy, EXTRACT(EPOCH FROM (NOW() - energy_updated_at))::float8 AS since_energy,
-                GREATEST(0, EXTRACT(EPOCH FROM (tap_locked_until - NOW())))::float8 AS locked_seconds
+        `SELECT points, ads_watched, energy, EXTRACT(EPOCH FROM (NOW() - energy_updated_at))::float8 AS since_energy
            FROM rewards_wallets WHERE user_id = $1`,
         [account.id]
       );
@@ -83,8 +82,6 @@ export async function POST(req: Request) {
         /** Seconds until ads can refill energy again (0 = ads available now). The ad count itself stays hidden. */
         adRetryInSeconds: adLimit.retryInSeconds,
         levelProgress: info.levelProgress,
-        /** Seconds until tapping unlocks after an auto-clicker was detected (0 = not locked). */
-        tapLockedSeconds: Math.ceil(Number(wallet.rows[0].locked_seconds) || 0),
         dailyClaimed: dailyClaim.rows.length > 0,
         friendsInvited: Number(invited.rows[0].n),
         referralCode: "ref_" + account.telegram_id,

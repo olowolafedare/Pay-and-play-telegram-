@@ -11,7 +11,6 @@ CREATE TABLE rewards_wallets (
  ad_points_earned BIGINT NOT NULL DEFAULT 0 CHECK(ad_points_earned>=0),
  ads_watched INTEGER NOT NULL DEFAULT 0 CHECK(ads_watched>=0),
  energy INTEGER NOT NULL DEFAULT 1000 CHECK(energy>=0), energy_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_tap_at TIMESTAMPTZ,
- tap_locked_until TIMESTAMPTZ,
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE rewards_transactions (
@@ -56,9 +55,5 @@ CREATE TABLE ad_sessions (
 );
 CREATE INDEX idx_ad_sessions_user_started ON ad_sessions(user_id, started_at DESC);
 CREATE INDEX idx_ad_sessions_started ON ad_sessions(started_at DESC);
-CREATE TABLE tap_flags (
- id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
- reason TEXT NOT NULL, taps INTEGER NOT NULL DEFAULT 0, detail JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX idx_tap_flags_user_created ON tap_flags(user_id, created_at DESC);
--- Admin views: run db/admin_views.sql after this file, then db/migrations/006_anti_cheat.sql (adds the anti-cheat views).
+-- Admin views: run db/admin_views.sql after this file, then db/migrations/006_anti_cheat.sql (adds the ad views),
+-- then db/migrations/007_remove_autoclick_blocker.sql (removes the auto-clicker parts of 006).

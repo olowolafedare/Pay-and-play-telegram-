@@ -1,4 +1,5 @@
 -- Anti-cheat: ads must be watched long enough, and auto-clicker apps are detected.
+-- NOTE: the auto-clicker parts were removed later. Always run 007_remove_autoclick_blocker.sql after this file.
 -- Run this ONCE in Neon > SQL Editor BEFORE deploying the new app code. Safe to run again. Keeps all data.
 BEGIN;
 
