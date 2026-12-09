@@ -15,3 +15,8 @@
 2. Deploy the code as usual.
 3. Cloudflare (Worker > Settings > Variables and Secrets): delete `BOT_FLAGS_BEFORE_LOCK`, `BOT_LOCK_MINUTES`,
    `BOT_MIN_RHYTHM_VARIATION_PCT`, `BOT_MAX_DISTINCT_SPOTS`, `BOT_MIN_SAMPLES` if you added them (they do nothing now).
+
+## Bot now answers /start
+The project had no code for bot messages, so /start got no reply. New file `app/api/telegram/webhook/route.ts`
+replies with a "Play Gome Coin" button. Set it up once (README, Go-live step 6): add the Cloudflare secret
+`TELEGRAM_WEBHOOK_SECRET`, then open the setWebhook link in your browser.

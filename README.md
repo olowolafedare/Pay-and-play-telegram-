@@ -82,6 +82,7 @@ See `.env.example`.
 - `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME`: bot username without @.
 - `MONETAG_POSTBACK_SECRET`: shared secret for the Monetag postback URL.
 - `REWARDED_AD_WEBHOOK_SECRET`: optional, for a non-Monetag ad provider.
+- `TELEGRAM_WEBHOOK_SECRET`: any random text; makes sure /start messages really come from Telegram (see Go-live step 6).
 - `TELEGRAM_CHANNEL`: optional, your public channel, e.g. `@gomecoin`, for the Join channel task.
 - `GAME_MAX_TAPS_PER_SECOND` (default 40), `GAME_TAP_BURST` (default 60): most taps per second counted.
 - `ADS_MAX_PER_HOUR` (default 20), `ADS_MAX_PER_DAY` (default 100): optional limits on rewarded ads per player.
@@ -106,7 +107,12 @@ See `.env.example`.
    set the postback URL to:
    `https://pay-and-play-telegram.<your-subdomain>.workers.dev/api/monetag/postback?secret=<MONETAG_POSTBACK_SECRET>&zone_id={zone_id}&event_type={event_type}&reward_event_type={reward_event_type}&ymid={ymid}&estimated_price={estimated_price}`
    (use the exact macro names Monetag shows in its postback settings).
-6. Open the bot in Telegram and tap **Open** / the menu button to play.
+6. **Bot /start:** so the bot answers /start with a "Play" button:
+   - In Cloudflare add a Secret `TELEGRAM_WEBHOOK_SECRET` (any 20-60 random letters and numbers, no spaces).
+   - Open this link once in your browser (replace the 3 parts in < >):
+     `https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook?url=https://pay-and-play-telegram.<your-subdomain>.workers.dev/api/telegram/webhook&secret_token=<TELEGRAM_WEBHOOK_SECRET>`
+     It should show `"ok":true`. Check anytime with `https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo`.
+7. Open the bot in Telegram, send /start and tap **Play**, or tap the menu button.
 
 Referral links look like `https://t.me/<bot>?startapp=ref_<telegramId>`.
 
